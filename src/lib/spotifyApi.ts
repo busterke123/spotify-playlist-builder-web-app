@@ -19,12 +19,18 @@ interface SpotifyCurrentUserResponse {
 interface SpotifyTrackPageResponse {
   items: Array<{
     is_local: boolean;
-    track?: {
+    item?: {
       id?: string | null;
       uri?: string | null;
     } | null;
   }>;
   next: string | null;
+}
+
+const maxRateLimitRetries = 3;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function spotifyRequest<T>(
@@ -33,27 +39,37 @@ async function spotifyRequest<T>(
   init?: RequestInit
 ): Promise<{ data: T; session: SpotifySession }> {
   const validSession = await ensureValidSession(session);
-  const response = await fetch(input, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${validSession.accessToken}`,
-      ...(init?.headers ?? {})
+
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch(input, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${validSession.accessToken}`,
+        ...(init?.headers ?? {})
+      }
+    });
+
+    if (response.status === 429 && attempt < maxRateLimitRetries) {
+      const retryAfterSeconds = Number(response.headers.get("Retry-After"));
+      const baseSeconds = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? retryAfterSeconds : 1;
+      await delay(baseSeconds * 1000 * 2 ** attempt);
+      continue;
     }
-  });
 
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(`Spotify request failed (${response.status}): ${message || response.statusText}`);
+    if (!response.ok) {
+      const message = await response.text();
+      throw new Error(`Spotify request failed (${response.status}): ${message || response.statusText}`);
+    }
+
+    if (response.status === 204) {
+      return { data: undefined as T, session: validSession };
+    }
+
+    return {
+      data: (await response.json()) as T,
+      session: validSession
+    };
   }
-
-  if (response.status === 204) {
-    return { data: undefined as T, session: validSession };
-  }
-
-  return {
-    data: (await response.json()) as T,
-    session: validSession
-  };
 }
 
 export async function fetchCurrentUserPlaylists(session: SpotifySession): Promise<{
@@ -135,7 +151,7 @@ export async function fetchPlaylistTracks(
   playlistID: string
 ): Promise<{ tracks: PlaylistRebuildSourceTrack[]; session: SpotifySession }> {
   const encodedPlaylistID = encodeURIComponent(playlistID.trim());
-  let currentURL = `https://api.spotify.com/v1/playlists/${encodedPlaylistID}/tracks?limit=100`;
+  let currentURL = `https://api.spotify.com/v1/playlists/${encodedPlaylistID}/items?limit=100`;
   let currentSession = session;
   const tracks: PlaylistRebuildSourceTrack[] = [];
 
@@ -145,9 +161,9 @@ export async function fetchPlaylistTracks(
     tracks.push(
       ...response.data.items.map((item) => ({
         sourcePlaylistID: playlistID,
-        trackID: item.track?.id ?? null,
-        uri: item.track?.uri ?? null,
-        isLocal: item.is_local || !item.track
+        trackID: item.item?.id ?? null,
+        uri: item.item?.uri ?? null,
+        isLocal: item.is_local || !item.item
       }))
     );
     currentURL = response.data.next ?? "";
@@ -165,7 +181,7 @@ async function mutatePlaylistTracks(
   const encodedPlaylistID = encodeURIComponent(playlistID.trim());
   const response = await spotifyRequest<void>(
     session,
-    `https://api.spotify.com/v1/playlists/${encodedPlaylistID}/tracks`,
+    `https://api.spotify.com/v1/playlists/${encodedPlaylistID}/items`,
     {
       method,
       headers: {

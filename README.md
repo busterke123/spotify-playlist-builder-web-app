@@ -15,10 +15,10 @@ Use this app when you need a hosted or browser-only playlist rebuild console:
 Prerequisites:
 
 - Node.js 24, matching the GitHub Pages workflow.
-- A Spotify Developer Dashboard app with the local redirect URI registered exactly:
+- A Spotify Developer Dashboard app with the local redirect URI registered exactly. Spotify only allows the `localhost` loopback exception via `http://127.0.0.1`, not `http://localhost`:
 
 ```text
-http://localhost:5173/
+http://127.0.0.1:5173/
 ```
 
 Set up and run the app:
@@ -33,13 +33,13 @@ Edit `.env.local` and set `VITE_SPOTIFY_CLIENT_ID`.
 Start the local web UI:
 
 ```bash
-npm run dev
+npm run dev -- --host 127.0.0.1
 ```
 
-Open the Vite URL, usually:
+Open the app at:
 
 ```text
-http://localhost:5173/
+http://127.0.0.1:5173/
 ```
 
 ## Features
@@ -87,7 +87,7 @@ Requested scopes are defined in `src/lib/spotifyAuth.ts`:
 
 1. Create a Spotify app in the Spotify developer dashboard.
 2. Add a redirect URI that matches the app URL exactly.
-   - Local dev example: `http://localhost:5173/`
+   - Local dev example: `http://127.0.0.1:5173/` (Spotify's loopback exception only allows `127.0.0.1`, not `localhost`)
    - GitHub Pages example: `https://<user>.github.io/<repo>/`
 3. Copy `.env.example` to `.env.local`.
 4. Set `VITE_SPOTIFY_CLIENT_ID`.
