@@ -211,12 +211,12 @@ function playlistCount(count: number): string {
 export function formatReportNotification(report: ScheduledRebuildReport): NtfyNotification {
   const failed = report.outcomes.filter((outcome) => outcome.status === "failed");
   const done = report.outcomes.filter((outcome) => outcome.status !== "failed");
-  const doneLine = `${playlistCount(done.length)} ${report.dryRun ? "previewed" : "updated"}`;
+  const doneLine = `${playlistCount(done.length)} ${report.dryRun ? "previewed (dry run)" : "updated"}`;
 
   if (failed.length === 0 && !report.historyError) {
     // ntfy shows the "headphones" tag as 🎧 in front of the title.
     return {
-      title: report.dryRun ? "Spotify playlists previewed (dry run)" : "Spotify playlists rebuilt",
+      title: "Spotify playlist builder",
       message: report.outcomes.length === 0 ? "No active configurations found." : doneLine,
       priority: 3,
       tags: ["headphones"]

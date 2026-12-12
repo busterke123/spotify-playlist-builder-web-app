@@ -169,7 +169,7 @@ describe("scheduledRebuild", () => {
         { configurationID: "b", name: "Mix B", status: "succeeded", trackCount: 25, errorMessage: null }
       ]
     });
-    expect(success.title).toBe("Spotify playlists rebuilt");
+    expect(success.title).toBe("Spotify playlist builder");
     expect(success.tags).toEqual(["headphones"]);
     expect(success.message).toBe("2 playlists updated");
     expect(success.priority).toBe(3);
@@ -191,7 +191,8 @@ describe("scheduledRebuild", () => {
       historyError: null,
       outcomes: [{ configurationID: "a", name: "Mix A", status: "succeeded", trackCount: 50, errorMessage: null }]
     });
-    expect(preview.message).toBe("1 playlist previewed");
+    expect(preview.title).toBe("Spotify playlist builder");
+    expect(preview.message).toBe("1 playlist previewed (dry run)");
   });
 
   test("publishes to ntfy with the JSON API", async () => {
