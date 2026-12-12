@@ -88,6 +88,8 @@ function renderSyncStatus(status: GitHubSyncStatus): string {
       return "Syncing…";
     case "synced":
       return `Synced ${formatDateTime(status.at)}`;
+    case "unsaved":
+      return "Not saved: this device has changes that are not on GitHub. Save to GitHub to keep them, or Load from GitHub to discard them.";
     case "error":
       return status.message;
   }

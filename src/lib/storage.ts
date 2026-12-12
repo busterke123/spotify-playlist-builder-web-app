@@ -265,7 +265,11 @@ export function mergeRebuildHistory(
         entriesByID.set(entry.id, entry);
       }
       const entries = [...entriesByID.values()]
-        .sort((first, second) => second.finishedAt.localeCompare(first.finishedAt))
+        // Ties break on id, so merging the same entries in either order gives the same result.
+        .sort(
+          (first, second) =>
+            second.finishedAt.localeCompare(first.finishedAt) || first.id.localeCompare(second.id)
+        )
         .slice(0, maxHistoryEntriesPerConfiguration);
       return [configurationID, entries];
     })
