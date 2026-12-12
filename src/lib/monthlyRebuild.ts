@@ -206,30 +206,30 @@ export function reportHasFailures(report: MonthlyRebuildReport): boolean {
 export function formatReportNotification(report: MonthlyRebuildReport): NtfyNotification {
   const failed = report.outcomes.filter((outcome) => outcome.status === "failed");
   const done = report.outcomes.filter((outcome) => outcome.status !== "failed");
-  const totalTracks = done.reduce((total, outcome) => total + outcome.trackCount, 0);
-  const verb = report.dryRun ? "previewed" : "rebuilt";
+
+  if (failed.length === 0 && !report.historyError) {
+    // ntfy shows the "headphones" tag as 🎧 in front of the title.
+    return {
+      title: report.dryRun ? "Spotify playlists previewed (dry run)" : "Spotify playlists rebuilt",
+      message: report.outcomes.length === 0 ? "No active configurations found." : done.map((outcome) => outcome.name).join("\n"),
+      priority: 3,
+      tags: ["headphones"]
+    };
+  }
 
   const lines = [
-    ...done.map((outcome) => `✓ ${outcome.name}: ${outcome.trackCount} tracks`),
+    ...done.map((outcome) => `✓ ${outcome.name}`),
     ...failed.map((outcome) => `✗ ${outcome.name}: ${outcome.errorMessage ?? "failed"}`)
   ];
-  if (report.outcomes.length === 0) {
-    lines.push("No active configurations found.");
-  }
   if (report.historyError) {
     lines.push(`History not saved: ${report.historyError}`);
   }
 
-  const title =
-    failed.length === 0
-      ? `${report.dryRun ? "Dry run: " : ""}${done.length} playlist${done.length === 1 ? "" : "s"} ${verb} (${totalTracks} tracks)`
-      : `${failed.length} of ${report.outcomes.length} playlist rebuild${report.outcomes.length === 1 ? "" : "s"} failed`;
-
   return {
-    title,
+    title: failed.length === 0 ? "Spotify playlists rebuilt, history not saved" : "Spotify playlist rebuild failed",
     message: lines.join("\n"),
-    priority: failed.length === 0 ? 3 : 4,
-    tags: failed.length === 0 ? ["white_check_mark", "headphones"] : ["warning", "headphones"]
+    priority: 4,
+    tags: ["warning", "headphones"]
   };
 }
 
