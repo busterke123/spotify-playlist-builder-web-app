@@ -249,3 +249,4 @@ export function useGitHubSync(
     replaceOnNextSave
   };
 }
+export type GitHubSync = ReturnType<typeof useGitHubSync>;

@@ -28,7 +28,10 @@ Default response style is caveman lite.
 
 ## Repo Map
 
-- `src/App.tsx`: single-page React UI, Spotify session orchestration, configuration editing, previews, rebuild writes, history, and backup import/export.
+- `src/App.tsx`: top-level page; composes the panels and modals, owns the snapshot, playlist cache and backup import/export.
+- `src/components/`: UI pieces: `ConfigurationsPanel`, `ArchivedPanel`, `ConfigurationEditor` (editor state and playlist picker), `RebuildPreviewModal`, `RebuildHistoryModal`, `AccountModal`, `GitHubSyncPanel`, `AutomationTokenModal`.
+- `src/hooks/useSpotifySession.ts`: Spotify session state, PKCE redirect completion, automation token hand-off.
+- `src/hooks/useRebuild.ts`: browser preview/rebuild flow, per-configuration rebuild state, one operation at a time.
 - `src/main.tsx`: React entry point.
 - `src/styles.css`: application styling.
 - `src/lib/types.ts`: shared TypeScript domain types.
@@ -46,7 +49,7 @@ Default response style is caveman lite.
 - `tsconfig.automation.json`: type-check config for the Node entry point.
 - `.github/workflows/scheduled-rebuild.yml`: reusable scheduled rebuild workflow, called from the private config repo at a pinned commit.
 - `src/lib/__fixtures__/rebuildContractCases.json`: mirrored rebuild contract fixture shared with the local Flask app.
-- `src/lib/*.test.ts`: Vitest coverage for storage, rebuild behavior, and contract fixtures.
+- `src/lib/*.test.ts`, `src/*.test.tsx`: Vitest coverage for storage, sync, rebuild behavior, contract fixtures, and an App smoke test.
 - `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow.
 - `vite.config.ts`: Vite and Vitest configuration, including relative static asset base.
 - `package.json`: npm scripts and dependency manifest.
@@ -120,7 +123,7 @@ Tracked examples and generated manifests are safe to edit intentionally:
 
 ## Change Notes
 
-- When changing UI behavior or labels, update `src/App.tsx`, `src/styles.css`, tests when behavior changes, and `README.md` or `docs/ARCHITECTURE.md` if the workflow changes.
+- When changing UI behavior or labels, update the component in `src/components/` (or `src/App.tsx`), `src/styles.css`, tests when behavior changes, and `README.md` or `docs/ARCHITECTURE.md` if the workflow changes.
 - When changing browser storage shape, update `src/lib/storage.ts`, `src/lib/storage.test.ts`, `README.md`, and `docs/ARCHITECTURE.md`.
 - When changing the config file format, sync merge rules, or the scheduled rebuild, update `src/lib/configSync.ts` or `src/lib/scheduledRebuild.ts`, their tests, `README.md` ("Scheduled automation"), and `docs/ARCHITECTURE.md`.
 - When changing Spotify scopes or OAuth behavior, update `src/lib/spotifyAuth.ts`, `README.md`, and `docs/ARCHITECTURE.md`.
