@@ -61,11 +61,11 @@ An optional private GitHub repo holding the browser snapshot as a backup-format 
 _Avoid_: backend, database; it is a file written through the GitHub contents API.
 
 **Monthly rebuild**:
-The scheduled GitHub Actions job in `.github/workflows/monthly-rebuild.yml` that rebuilds every active configuration from the config repo and reports to ntfy. It runs without a preview step.
+The scheduled GitHub Actions job that runs in the config repo (template: `automation/config-repo-workflow.yml`), rebuilds every active configuration and reports to ntfy. It runs without a preview step.
 _Avoid_: cron server, worker.
 
 **Automation token**:
-A Spotify refresh token from a separate PKCE login made for the monthly rebuild. It is shown once in the app, kept only in the `SPOTIFY_REFRESH_TOKEN` Actions secret, and never stored in the browser.
+A Spotify refresh token from a separate PKCE login made for the monthly rebuild. It is shown once in the app, kept only in the config repo's `SPOTIFY_REFRESH_TOKEN` Actions secret, and never stored in the browser.
 _Avoid_: browser session token.
 
 **Spotify session**:

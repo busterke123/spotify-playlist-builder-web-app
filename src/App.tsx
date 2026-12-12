@@ -730,9 +730,9 @@ export function App(): ReactElement {
               </button>
             </div>
             <p className="inline-note">
-              Copy this Spotify refresh token into the <code>SPOTIFY_REFRESH_TOKEN</code> secret of the web app
-              repo (Settings → Secrets and variables → Actions). It is shown only now and is not saved in this
-              browser. Treat it like a password.
+              Copy this Spotify refresh token into the <code>SPOTIFY_REFRESH_TOKEN</code> secret of your private
+              config repo (Settings → Secrets and variables → Actions). It is shown only now and is not saved in
+              this browser. Treat it like a password.
             </p>
             <textarea
               className="token-output"
@@ -921,7 +921,7 @@ export function App(): ReactElement {
                   <h3>Monthly automation</h3>
                 </div>
                 <p className="inline-note">
-                  Create a separate Spotify token for the scheduled GitHub rebuild. It is shown once and never
+                  Create a separate Spotify token for the monthly rebuild in your config repo. It is shown once and never
                   stored in this browser, so it does not interfere with this session.
                 </p>
                 <div className="card-actions">
