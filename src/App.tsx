@@ -88,6 +88,8 @@ function renderSyncStatus(status: GitHubSyncStatus): string {
       return "Syncing…";
     case "synced":
       return `Synced ${formatDateTime(status.at)}`;
+    case "unsaved":
+      return "Not saved: this device has changes that are not on GitHub. Save to GitHub to keep them, or Load from GitHub to discard them.";
     case "error":
       return status.message;
   }
@@ -869,7 +871,7 @@ export function App(): ReactElement {
                 ) : (
                   <>
                     <p className="inline-note">
-                      Keep configurations in a JSON file in a private GitHub repo. The monthly rebuild reads them
+                      Keep configurations in a JSON file in a private GitHub repo. The scheduled rebuild reads them
                       from there, and other devices can load them. Use a fine-grained token limited to that one
                       repo with Contents read and write.
                     </p>
@@ -919,10 +921,10 @@ export function App(): ReactElement {
               </section>
               <section className="subpanel automation-panel">
                 <div className="panel__header">
-                  <h3>Monthly automation</h3>
+                  <h3>Scheduled automation</h3>
                 </div>
                 <p className="inline-note">
-                  Create a separate Spotify token for the monthly rebuild in your config repo. It is shown once and never
+                  Create a separate Spotify token for the scheduled rebuild in your config repo. It is shown once and never
                   stored in this browser, so it does not interfere with this session.
                 </p>
                 <div className="card-actions">

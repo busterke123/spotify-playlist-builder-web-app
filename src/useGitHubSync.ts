@@ -6,6 +6,7 @@ import {
   loadSyncSettings,
   mergeLocalIntoRemote,
   mergeRemoteIntoLocal,
+  rebaseOnWritten,
   shouldKeepLocalConfigurations,
   storeSyncSettings,
   updateRemoteSnapshot
@@ -17,6 +18,7 @@ export type GitHubSyncStatus =
   | { type: "off" }
   | { type: "syncing" }
   | { type: "synced"; at: string }
+  | { type: "unsaved" }
   | { type: "error"; message: string };
 
 const pendingPushKey = "spotify-playlist-builder.github-sync.pending";
@@ -72,14 +74,19 @@ export function useGitHubSync(
           (remote) => mergeLocalIntoRemote(snapshotRef.current, remote),
           "Update playlist configurations"
         );
-        markPendingPush(false);
-        adopt(written);
+        // Edits made while the write was in flight stay; the auto-push effect sends them next.
+        lastSyncedJSON.current = JSON.stringify(written);
+        const rebased = rebaseOnWritten(snapshotRef.current, written);
+        if (rebased === written) {
+          markPendingPush(false);
+        }
+        setSnapshot(rebased);
         setStatus({ type: "synced", at: new Date().toISOString() });
       } catch (error) {
         setStatus({ type: "error", message: errorText(error) });
       }
     },
-    [adopt]
+    [setSnapshot]
   );
 
   const pull = useCallback(
@@ -112,7 +119,10 @@ export function useGitHubSync(
       return;
     }
     void (async () => {
-      if (hasPendingPush()) {
+      if (hasPendingPush() && !initialSettings.autoSync) {
+        // Manual mode with unsaved local edits: never overwrite them with the GitHub copy.
+        setStatus({ type: "unsaved" });
+      } else if (hasPendingPush()) {
         await push(initialSettings);
       } else {
         await pull(initialSettings);
@@ -122,16 +132,21 @@ export function useGitHubSync(
     // Run once on mount.
   }, []);
 
-  // Auto-push after local changes.
+  // Track local changes, and auto-push them when automatic saving is on.
   useEffect(() => {
-    if (!isReady || !settings?.autoSync) {
+    if (!isReady || !settings) {
       return;
     }
     const currentJSON = JSON.stringify(snapshot);
     if (currentJSON === lastSyncedJSON.current) {
       return;
     }
+    // Marked in manual mode too, so the next open does not replace these edits.
     markPendingPush(true);
+    if (!settings.autoSync) {
+      setStatus((current) => (current.type === "syncing" ? current : { type: "unsaved" }));
+      return;
+    }
     const timer = window.setTimeout(() => void push(settings), autoSyncDelayMs);
     return () => window.clearTimeout(timer);
   }, [snapshot, settings, isReady, push]);

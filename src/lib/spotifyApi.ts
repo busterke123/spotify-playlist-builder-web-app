@@ -33,7 +33,7 @@ type SessionValidator = (session: SpotifySession) => Promise<SpotifySession>;
 
 let sessionValidator: SessionValidator = ensureValidSession;
 
-/** Lets the headless monthly rebuild refresh tokens without browser storage. */
+/** Lets the headless scheduled rebuild refresh tokens without browser storage. */
 export function setSessionValidator(validator: SessionValidator): void {
   sessionValidator = validator;
 }

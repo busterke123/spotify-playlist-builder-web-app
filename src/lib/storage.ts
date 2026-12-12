@@ -250,7 +250,7 @@ export function recordRebuildHistory(
 
 /**
  * Combines rebuild history from two snapshots (for example this browser and the
- * GitHub config repo, where the monthly job records its runs). Entries are
+ * GitHub config repo, where the scheduled job records its runs). Entries are
  * matched by id, newest first, capped per configuration.
  */
 export function mergeRebuildHistory(
@@ -265,7 +265,11 @@ export function mergeRebuildHistory(
         entriesByID.set(entry.id, entry);
       }
       const entries = [...entriesByID.values()]
-        .sort((first, second) => second.finishedAt.localeCompare(first.finishedAt))
+        // Ties break on id, so merging the same entries in either order gives the same result.
+        .sort(
+          (first, second) =>
+            second.finishedAt.localeCompare(first.finishedAt) || first.id.localeCompare(second.id)
+        )
         .slice(0, maxHistoryEntriesPerConfiguration);
       return [configurationID, entries];
     })

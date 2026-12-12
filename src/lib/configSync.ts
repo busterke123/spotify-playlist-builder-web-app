@@ -3,7 +3,7 @@ import type { ConfigurationStoreSnapshot } from "./types";
 
 /**
  * Syncs the configuration snapshot with a JSON file in a private GitHub repo,
- * using the GitHub contents API. The browser and the monthly rebuild job both
+ * using the GitHub contents API. The browser and the scheduled rebuild job both
  * read and write the same file, so configurations never need a manual export.
  */
 
@@ -191,7 +191,7 @@ export async function writeRemoteSnapshot(
 
 /**
  * Reads the remote file, lets `merge` combine it with local state, and writes
- * the result. Retries when another writer (the browser or the monthly job)
+ * the result. Retries when another writer (the browser or the scheduled job)
  * changed the file in between. Returns the snapshot that was written.
  */
 export async function updateRemoteSnapshot(
@@ -248,6 +248,27 @@ export function shouldKeepLocalConfigurations(
   return (remote === null || remote.configurations.length === 0) && local.configurations.length > 0;
 }
 
+/**
+ * After a push, combines what was written with the browser's current state, which may
+ * have changed while the write was in flight. Returns `written` itself when the current
+ * state adds nothing, so the caller can tell that no further push is needed.
+ */
+export function rebaseOnWritten(
+  current: ConfigurationStoreSnapshot,
+  written: ConfigurationStoreSnapshot
+): ConfigurationStoreSnapshot {
+  const rebased = mergeLocalIntoRemote(current, written);
+  return snapshotsMatch(rebased, written) ? written : rebased;
+}
+
+/** Compares snapshots by content; the order of history keys does not matter. */
 export function snapshotsMatch(lhs: ConfigurationStoreSnapshot, rhs: ConfigurationStoreSnapshot): boolean {
-  return JSON.stringify(lhs) === JSON.stringify(rhs);
+  const canonical = (snapshot: ConfigurationStoreSnapshot) =>
+    JSON.stringify({
+      configurations: snapshot.configurations,
+      history: Object.keys(snapshot.rebuildHistoryByConfigurationID)
+        .sort()
+        .map((key) => [key, snapshot.rebuildHistoryByConfigurationID[key]])
+    });
+  return canonical(lhs) === canonical(rhs);
 }

@@ -15,7 +15,7 @@ import { generateID } from "./utils";
  * private config repo and rebuild history is written back there.
  */
 
-export interface MonthlyRebuildOptions {
+export interface ScheduledRebuildOptions {
   configTarget: GitHubConfigTarget;
   spotifyClientID: string;
   spotifyRefreshToken: string;
@@ -35,7 +35,7 @@ export interface ConfigurationOutcome {
   errorMessage: string | null;
 }
 
-export interface MonthlyRebuildReport {
+export interface ScheduledRebuildReport {
   dryRun: boolean;
   outcomes: ConfigurationOutcome[];
   historyError: string | null;
@@ -60,7 +60,7 @@ function failedEntry(configurationID: string, message: string): RebuildHistoryEn
   };
 }
 
-export async function runMonthlyRebuild(options: MonthlyRebuildOptions): Promise<MonthlyRebuildReport> {
+export async function runScheduledRebuild(options: ScheduledRebuildOptions): Promise<ScheduledRebuildReport> {
   let knownRefreshToken = options.spotifyRefreshToken;
   options.onSecretValue(knownRefreshToken);
 
@@ -180,7 +180,7 @@ export async function runMonthlyRebuild(options: MonthlyRebuildOptions): Promise
             history.rebuildHistoryByConfigurationID
           )
         }),
-        "Record monthly rebuild history"
+        "Record scheduled rebuild history"
       );
       options.log("Saved rebuild history to the config repo.");
     } catch (error) {
@@ -199,11 +199,11 @@ export interface NtfyNotification {
   tags: string[];
 }
 
-export function reportHasFailures(report: MonthlyRebuildReport): boolean {
+export function reportHasFailures(report: ScheduledRebuildReport): boolean {
   return report.outcomes.some((outcome) => outcome.status === "failed");
 }
 
-export function formatReportNotification(report: MonthlyRebuildReport): NtfyNotification {
+export function formatReportNotification(report: ScheduledRebuildReport): NtfyNotification {
   const failed = report.outcomes.filter((outcome) => outcome.status === "failed");
   const done = report.outcomes.filter((outcome) => outcome.status !== "failed");
 
