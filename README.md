@@ -148,8 +148,8 @@ A scheduled GitHub Actions workflow rebuilds every active (not archived) configu
 The workflow runs in your **private config repo**, not in this public repo. The config file, the secrets and the run logs all stay private:
 
 1. The app saves configurations to `playlist-builder.json` in the config repo (Account → GitHub sync). With automatic saving on, every change is pushed. On open, the app loads the GitHub copy, unless that copy is empty and this device has configurations; then it uploads this device's copy instead. With automatic saving off, changes stay on the device, marked as not saved, until you save them or load the GitHub copy; opening the app never overwrites them.
-2. The config repo's workflow is a few lines: a schedule, plus a call to this repo's reusable workflow `.github/workflows/scheduled-rebuild.yml` at a pinned commit. A `resolve` job reads that commit from the job's OIDC token. The `build` job checks out this repo at the same commit, runs the tests and bundles `automation/scheduled-rebuild.ts`, with no secrets.
-3. The `rebuild` job runs the bundle with plain Node. It reads the config file and writes rebuild history back with the repo's built-in token, so runs show up in the app.
+2. The config repo's workflow is a few lines: a schedule, plus a call to this repo's reusable workflow `.github/workflows/scheduled-rebuild.yml` at a pinned commit. A `resolve` job reads that commit from the job's OIDC token. The script itself is built once per version, not on every run: pushing a `v*` tag runs `.github/workflows/release.yml`, which tests and bundles `automation/scheduled-rebuild.ts` and publishes it as a release asset with a signed build provenance attestation.
+3. The `rebuild` job finds the release tagged at the pinned commit, downloads the bundle, checks with `gh attestation verify` that this repo's release workflow built it from exactly that commit, and runs it with plain Node. It reads the config file and writes rebuild history back with the repo's built-in token, so runs show up in the app.
 4. The job uses its own Spotify grant, created with Account → Create automation token. That token is never stored in the browser. If Spotify rotates it, the workflow saves the new one back to the `SPOTIFY_REFRESH_TOKEN` secret.
 
 The reusable workflow only has a `workflow_call` trigger, so it never runs in this public repo. When called, the `github` context, token, secrets and logs belong to the config repo.
@@ -157,7 +157,7 @@ The reusable workflow only has a `workflow_call` trigger, so it never runs in th
 ### One-time setup
 
 1. Create a **private** repo for the config, for example `playlist-builder-config`.
-2. Add `.github/workflows/scheduled-rebuild.yml` to the config repo. It calls `busterke123/spotify-playlist-builder-web-app/.github/workflows/scheduled-rebuild.yml@<commit>` with `permissions: contents: write, id-token: write` and passes the secrets below by name. See the config repo's README.
+2. Tag a commit on `main` (`git tag v1.0.0 && git push origin v1.0.0`) and wait for the Release workflow to finish. Add `.github/workflows/scheduled-rebuild.yml` to the config repo, pinned to that tagged commit. It calls `busterke123/spotify-playlist-builder-web-app/.github/workflows/scheduled-rebuild.yml@<commit>` with `permissions: contents: write, id-token: write` and passes the secrets below by name. See the config repo's README.
 3. Create a fine-grained GitHub token for **the browser**: only the config repo, permission Contents: read and write. In the app, open Account → GitHub sync, enter `owner/playlist-builder-config` and the token, and connect.
 4. Create a second fine-grained token for **saving rotated Spotify tokens**: only the config repo, permission Secrets: read and write.
 5. In the app, open Account → Create automation token, sign in to Spotify, and copy the token.
@@ -179,7 +179,7 @@ Optional variables: `CONFIG_PATH` (default `playlist-builder.json`) and `NTFY_SE
 ### Security model
 
 - The workflow runs only on its schedule or when you start it. It has no `pull_request` trigger.
-- Dependencies are installed in the `build` job, which has no secrets. The `rebuild` job runs the bundled script with plain Node, with no checkout or `npm install`.
+- npm packages are installed only when a release is built, in a job with read-only permissions and no secrets; the job that signs and publishes runs no npm code. A scheduled run installs nothing: it downloads the release bundle, verifies its attestation against the pinned commit and this repo's release workflow, and runs it with plain Node. An npm outage cannot stop a scheduled run.
 - One commit hash in the config repo pins both the workflow and the app code, so a change in this public repo cannot change what runs with your tokens until you bump it. Actions are pinned to commit hashes, and workflow permissions default to none.
 - Only the small `resolve` job may request an OIDC token. It runs no third-party code, and nothing trusts that token. It only reads which commit the workflow came from.
 - Every credential, including a newly rotated Spotify token, is masked in the logs.
@@ -189,7 +189,8 @@ Optional variables: `CONFIG_PATH` (default `playlist-builder.json`) and `NTFY_SE
 
 ### Maintenance
 
-- After changing the rebuild logic here, bump the commit hash in the config repo workflow.
+- To ship a change to the scheduled rebuild: merge to `main`, tag the merge commit (`git tag vX.Y.Z <commit> && git push origin vX.Y.Z`), wait for the Release workflow, then put that commit's full hash in the config repo workflow. A pinned commit without a release fails the run with a message saying so.
+- Optionally turn on release immutability (Settings → General → Releases) so a published release asset cannot be replaced. The attestation check already rejects a replaced file.
 - If the run reports that Spotify rejected the refresh token, create a new automation token in the app and update `SPOTIFY_REFRESH_TOKEN`.
 - Renew both GitHub tokens before they expire; put the expiry dates in your calendar. An expired browser token shows as a sync error in Account → GitHub sync. An expired `SECRETS_WRITE_TOKEN` only shows when Spotify next rotates the automation token: that run fails and you have to create a new automation token.
 
