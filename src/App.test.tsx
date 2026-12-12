@@ -1,0 +1,108 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { App } from "./App";
+
+const sessionKey = "spotify-playlist-builder.spotify-session";
+const snapshotKey = "spotify-playlist-builder.snapshot.v1";
+
+function configuration(id: string, name: string, isArchived: boolean) {
+  return {
+    id,
+    name,
+    targetPlaylistName: `${name} target`,
+    targetPlaylistID: `target-${id}`,
+    sourcePlaylists: [{ id: `source-${id}`, playlistName: `${name} source`, playlistID: `source-${id}` }],
+    targetTrackCount: 50,
+    selectionMode: "random",
+    isArchived
+  };
+}
+
+function storeSession(): void {
+  window.localStorage.setItem(
+    sessionKey,
+    JSON.stringify({
+      accessToken: "access",
+      refreshToken: "refresh",
+      expiryDate: new Date(Date.now() + 3_600_000).toISOString(),
+      scopeString: "playlist-modify-private"
+    })
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+
+afterEach(() => {
+  window.localStorage.clear();
+});
+
+describe("App", () => {
+  test("asks for Spotify login when there is no session", async () => {
+    render(<App />);
+    expect(await screen.findByText("Spotify login required")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Spotify" })).toBeTruthy();
+  });
+
+  test("shows saved configurations and opens the editor, history and account panels", async () => {
+    storeSession();
+    window.localStorage.setItem(
+      snapshotKey,
+      JSON.stringify({
+        configurations: [configuration("a", "Run - Techno", false), configuration("b", "Old mix", true)],
+        rebuildHistoryByConfigurationID: {}
+      })
+    );
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByText("Run - Techno")).toBeTruthy();
+    expect(screen.getByText("Run - Techno source")).toBeTruthy();
+    expect(screen.getByText("1 active")).toBeTruthy();
+    expect(screen.getByText("1 stored")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Edit configuration" }));
+    expect(screen.getByRole("heading", { name: "Edit configuration" })).toBeTruthy();
+    expect((screen.getByDisplayValue("Run - Techno") as HTMLInputElement).value).toBe("Run - Techno");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("heading", { name: "Edit configuration" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "New" }));
+    expect(screen.getByRole("heading", { name: "New configuration" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Fix before saving")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Show rebuild history" }));
+    expect(screen.getByText("Confirmed rebuilds for this configuration will appear here.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    await user.click(screen.getByRole("button", { name: "Open Spotify account" }));
+    expect(screen.getByRole("heading", { name: "GitHub sync" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect GitHub sync" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+  });
+
+  test("restoring an archived configuration moves it to the active list", async () => {
+    storeSession();
+    window.localStorage.setItem(
+      snapshotKey,
+      JSON.stringify({
+        configurations: [configuration("b", "Old mix", true)],
+        rebuildHistoryByConfigurationID: {}
+      })
+    );
+    const user = userEvent.setup();
+    render(<App />);
+
+    const archivedHeading = await screen.findByRole("heading", { name: "Archived" });
+    const archivedPanel = archivedHeading.closest("section") as HTMLElement;
+    await user.click(within(archivedPanel).getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(screen.getByText("1 active")).toBeTruthy());
+    expect(within(archivedPanel).getByText("Archived configurations will show up here.")).toBeTruthy();
+  });
+});

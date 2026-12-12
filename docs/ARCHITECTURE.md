@@ -43,7 +43,7 @@ The user opens the static app, connects Spotify, selects account playlists, save
 flowchart LR
   subgraph Browser["Browser"]
     User["User"]
-    React["React UI\nsrc/App.tsx"]
+    React["React UI\nsrc/App.tsx + components/ + hooks/"]
     Auth["PKCE auth\nspotifyAuth.ts"]
     API["Spotify API client\nspotifyApi.ts"]
     Engine["Rebuild engine\nrebuildEngine.ts"]
@@ -70,7 +70,7 @@ flowchart LR
 ### React Entry And UI
 
 - **Responsibility:** render and operate the single-page playlist console.
-- **Interfaces:** `src/main.tsx`, `src/App.tsx`, and `src/styles.css`.
+- **Interfaces:** `src/main.tsx`, `src/App.tsx` (composition, snapshot, backup), `src/components/` (panels and modals; `ConfigurationEditor` owns its editor state, `GitHubSyncPanel` its connect form), `src/hooks/useSpotifySession.ts` (session and PKCE redirect), `src/hooks/useRebuild.ts` (preview and rebuild flow), and `src/styles.css`.
 - **Key data:** current Spotify session, browser snapshot, account playlist cache, editor state, preview state, rebuild status, and backup import input.
 
 The UI creates private target playlists, edits configurations, archives/restores configurations, prepares rebuild previews, applies previews, records rebuild history, and exports/imports snapshot backups.
