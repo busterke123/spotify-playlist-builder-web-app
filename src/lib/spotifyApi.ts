@@ -29,6 +29,15 @@ interface SpotifyTrackPageResponse {
 
 const maxRateLimitRetries = 3;
 
+type SessionValidator = (session: SpotifySession) => Promise<SpotifySession>;
+
+let sessionValidator: SessionValidator = ensureValidSession;
+
+/** Lets the headless monthly rebuild refresh tokens without browser storage. */
+export function setSessionValidator(validator: SessionValidator): void {
+  sessionValidator = validator;
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -38,7 +47,7 @@ async function spotifyRequest<T>(
   input: string,
   init?: RequestInit
 ): Promise<{ data: T; session: SpotifySession }> {
-  const validSession = await ensureValidSession(session);
+  const validSession = await sessionValidator(session);
 
   for (let attempt = 0; ; attempt += 1) {
     const response = await fetch(input, {

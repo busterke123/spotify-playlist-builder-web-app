@@ -1,0 +1,181 @@
+name: Monthly playlist rebuild (reusable)
+
+# Called from the PRIVATE config repo, pinned to a commit of this repo:
+#
+#   uses: busterke123/spotify-playlist-builder-web-app/.github/workflows/monthly-rebuild.yml@<commit>
+#
+# It never runs on its own here: the only trigger is workflow_call. When called, the
+# github context, GITHUB_TOKEN, secrets and logs all belong to the config repo.
+# Setup and the security model: README "Monthly automation".
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: "Preview only, do not change playlists"
+        type: boolean
+        default: false
+    secrets:
+      SPOTIFY_CLIENT_ID:
+        required: true
+      SPOTIFY_REFRESH_TOKEN:
+        required: true
+      NTFY_TOPIC:
+        required: false
+      NTFY_ACCESS_TOKEN:
+        required: false
+      SECRETS_WRITE_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  resolve:
+    # Finds the commit this workflow file was loaded from, so the app code is checked out
+    # at exactly the commit the config repo pinned. GitHub has no context value for that;
+    # it is a claim in the job's OIDC token. Only this job may request one, and it runs no
+    # third-party code.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - id: resolve
+        run: |
+          set -euo pipefail
+          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=monthly-rebuild" | jq -r .value)"
+          echo "::add-mask::$token"
+          payload="$(cut -d. -f2 <<<"$token" | tr '_-' '/+')"
+          while [ $(( ${#payload} % 4 )) -ne 0 ]; do payload="$payload="; done
+          claims="$(base64 -d <<<"$payload")"
+          ref="$(jq -r .job_workflow_ref <<<"$claims")"
+          sha="$(jq -r .job_workflow_sha <<<"$claims")"
+          case "$ref" in
+            busterke123/spotify-playlist-builder-web-app/.github/workflows/monthly-rebuild.yml@*) ;;
+            *) echo "::error::Unexpected workflow ref: $ref"; exit 1 ;;
+          esac
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not resolve the workflow commit."; exit 1
+          fi
+          echo "Running app code at $sha ($ref)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    # Checks out the app code at the pinned commit, installs, tests and bundles.
+    # No secrets here, so a compromised npm package cannot read any token.
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: busterke123/spotify-playlist-builder-web-app
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:automation
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: monthly-rebuild
+          path: automation-dist/monthly-rebuild.mjs
+          retention-days: 1
+          if-no-files-found: error
+
+  rebuild:
+    # Runs the bundled script with plain Node: no checkout, no npm install.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # read the config file and commit rebuild history in the config repo
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: monthly-rebuild
+          path: ${{ runner.temp }}/rebuild
+
+      - name: Rebuild playlists
+        env:
+          CONFIG_REPO: ${{ github.repository }}
+          CONFIG_REPO_TOKEN: ${{ github.token }}
+          CONFIG_PATH: ${{ vars.CONFIG_PATH }}
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ vars.NTFY_SERVER }}
+          NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          ROTATED_TOKEN_FILE: ${{ runner.temp }}/rotated-refresh-token
+          NOTIFIED_MARKER_FILE: ${{ runner.temp }}/notified
+        run: node "$RUNNER_TEMP/rebuild/monthly-rebuild.mjs"
+
+      - name: Save rotated Spotify refresh token
+        # Always runs: if Spotify issued a new token, losing it would break next month's run.
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.SECRETS_WRITE_TOKEN }}
+          TOKEN_FILE: ${{ runner.temp }}/rotated-refresh-token
+        run: |
+          if [ ! -s "$TOKEN_FILE" ]; then
+            echo "Spotify kept the same refresh token."
+            exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            rm -f "$TOKEN_FILE"
+            echo "::error::Spotify rotated the refresh token, but SECRETS_WRITE_TOKEN is not set. Create a new automation token in the app."
+            exit 1
+          fi
+          gh secret set SPOTIFY_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY" < "$TOKEN_FILE"
+          rm -f "$TOKEN_FILE"
+          echo "Saved the new Spotify refresh token to the repo secret."
+
+      - name: Report an unexpected failure
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ vars.NTFY_SERVER }}
+          NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
+          MARKER: ${{ runner.temp }}/notified
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -f "$MARKER" ] || [ -z "$NTFY_TOPIC" ]; then exit 0; fi
+          auth=()
+          if [ -n "$NTFY_ACCESS_TOKEN" ]; then auth=(-H "Authorization: Bearer $NTFY_ACCESS_TOKEN"); fi
+          curl -fsS "${auth[@]}" \
+            -H "Title: Monthly playlist rebuild failed" -H "Priority: high" \
+            -H "Tags: rotating_light" -H "Click: $RUN_URL" \
+            -d "The workflow failed before it could send a report. Tap to open the run." \
+            "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" > /dev/null
+
+  report-early-failure:
+    needs: [resolve, build]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Notify
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ vars.NTFY_SERVER }}
+          NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$NTFY_TOPIC" ]; then exit 0; fi
+          auth=()
+          if [ -n "$NTFY_ACCESS_TOKEN" ]; then auth=(-H "Authorization: Bearer $NTFY_ACCESS_TOKEN"); fi
+          curl -fsS "${auth[@]}" \
+            -H "Title: Monthly playlist rebuild did not start" -H "Priority: high" \
+            -H "Tags: rotating_light" -H "Click: $RUN_URL" \
+            -d "Tests or the build failed, so no playlists were changed. Tap to open the run." \
+            "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" > /dev/null

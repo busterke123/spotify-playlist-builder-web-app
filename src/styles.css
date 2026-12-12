@@ -735,3 +735,22 @@ code {
     align-items: stretch;
   }
 }
+.sync-form {
+  display: grid;
+  gap: 12px;
+}
+
+.sync-status--error {
+  color: var(--danger);
+}
+
+.token-output {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+  resize: none;
+}

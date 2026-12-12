@@ -6,7 +6,7 @@ import type {
 } from "./types";
 
 const storageKey = "spotify-playlist-builder.snapshot.v1";
-const maxHistoryEntriesPerConfiguration = 10;
+export const maxHistoryEntriesPerConfiguration = 10;
 const backupVersion = 1;
 
 interface SnapshotBackupFile {
@@ -15,7 +15,7 @@ interface SnapshotBackupFile {
   snapshot: ConfigurationStoreSnapshot;
 }
 
-function defaultSnapshot(): ConfigurationStoreSnapshot {
+export function defaultSnapshot(): ConfigurationStoreSnapshot {
   return {
     configurations: [],
     rebuildHistoryByConfigurationID: {}
@@ -246,4 +246,28 @@ export function recordRebuildHistory(
       [entry.configurationID]: [entry, ...existingEntries].slice(0, maxHistoryEntriesPerConfiguration)
     }
   };
+}
+
+/**
+ * Combines rebuild history from two snapshots (for example this browser and the
+ * GitHub config repo, where the monthly job records its runs). Entries are
+ * matched by id, newest first, capped per configuration.
+ */
+export function mergeRebuildHistory(
+  lhs: ConfigurationStoreSnapshot["rebuildHistoryByConfigurationID"],
+  rhs: ConfigurationStoreSnapshot["rebuildHistoryByConfigurationID"]
+): ConfigurationStoreSnapshot["rebuildHistoryByConfigurationID"] {
+  const configurationIDs = new Set([...Object.keys(lhs), ...Object.keys(rhs)]);
+  return Object.fromEntries(
+    [...configurationIDs].map((configurationID) => {
+      const entriesByID = new Map<string, RebuildHistoryEntry>();
+      for (const entry of [...(lhs[configurationID] ?? []), ...(rhs[configurationID] ?? [])]) {
+        entriesByID.set(entry.id, entry);
+      }
+      const entries = [...entriesByID.values()]
+        .sort((first, second) => second.finishedAt.localeCompare(first.finishedAt))
+        .slice(0, maxHistoryEntriesPerConfiguration);
+      return [configurationID, entries];
+    })
+  );
 }

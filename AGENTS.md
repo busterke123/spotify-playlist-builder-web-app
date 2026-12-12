@@ -14,7 +14,8 @@ Default response style is caveman lite.
 
 ## Rules
 
-- Keep the app static and browser-only. Do not add a backend service, server-side token store, database, or server-side user account model unless the user explicitly asks for that direction.
+- Keep the app static and browser-only. Do not add a backend service, server-side token store, database, or server-side user account model unless the user explicitly asks for that direction. The approved exceptions are the optional GitHub config repo sync and the reusable monthly rebuild workflow (`.github/workflows/monthly-rebuild.yml`, `workflow_call` only) that the private config repo calls; keep the automation Spotify token in its Actions secret only.
+- Keep the monthly rebuild hardened: `workflow_call` as its only trigger, OIDC only in the `resolve` job, no secrets in the job that runs `npm ci`, app code and actions pinned to commit hashes, credentials masked, no playlist names in run logs.
 - Keep Spotify OAuth on Authorization Code with PKCE. Do not add a Spotify client secret.
 - Never log, print, commit, or include real OAuth tokens, PKCE state, `.env` values, or browser storage exports in docs or examples.
 - Keep Spotify auth and token refresh in `src/lib/spotifyAuth.ts`.
@@ -22,7 +23,7 @@ Default response style is caveman lite.
 - Keep shared rebuild selection behavior in `src/lib/rebuildEngine.ts` and preserve contract alignment with the local Flask app.
 - Keep browser snapshot parsing, persistence, backup export, and backup import in `src/lib/storage.ts`.
 - Do not add DJ library import to this app without an explicit product decision. Rekordbox and Traktor parsing remain local Flask app responsibilities.
-- Do not edit generated or dependency output by hand: `dist/`, `node_modules/`, `.pytest_cache/`, coverage output, and `*.tsbuildinfo`.
+- Do not edit generated or dependency output by hand: `dist/`, `automation-dist/`, `node_modules/`, `.pytest_cache/`, coverage output, and `*.tsbuildinfo`.
 - Prefer updating existing docs over adding overlapping pages.
 
 ## Repo Map
@@ -38,6 +39,12 @@ Default response style is caveman lite.
 - `src/lib/rebuildEngine.ts`: random and percent rebuild selection, deduplication, local/unavailable track skipping, allocation counts, and previews.
 - `src/lib/rebuildService.ts`: source playlist loading, preview preparation, and target playlist replacement coordination.
 - `src/lib/history.ts`: rebuild history entries and user-facing summaries.
+- `src/lib/configSync.ts`: GitHub contents API read/write of the config file, merge rules for configurations and history.
+- `src/useGitHubSync.ts`: React hook for pull-on-open and debounced push of the browser snapshot.
+- `src/lib/monthlyRebuild.ts`: environment-free headless rebuild of all active configurations and ntfy reporting.
+- `automation/monthly-rebuild.ts`: Node entry point for the monthly rebuild, bundled to `automation-dist/` (generated, not committed).
+- `tsconfig.automation.json`: type-check config for the Node entry point.
+- `.github/workflows/monthly-rebuild.yml`: reusable monthly rebuild workflow, called from the private config repo at a pinned commit.
 - `src/lib/__fixtures__/rebuildContractCases.json`: mirrored rebuild contract fixture shared with the local Flask app.
 - `src/lib/*.test.ts`: Vitest coverage for storage, rebuild behavior, and contract fixtures.
 - `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow.
@@ -67,6 +74,12 @@ Run tests:
 npm test
 ```
 
+Bundle the monthly rebuild script:
+
+```bash
+npm run build:automation
+```
+
 Run a production build check:
 
 ```bash
@@ -93,6 +106,7 @@ Do not commit secrets, browser exports, generated output, or dependencies:
 - `.env.local`
 - downloaded `spotify-playlist-builder-backup-*.json` files
 - `dist/`
+- `automation-dist/`
 - `node_modules/`
 - `coverage/`
 - `.pytest_cache/`
@@ -108,6 +122,7 @@ Tracked examples and generated manifests are safe to edit intentionally:
 
 - When changing UI behavior or labels, update `src/App.tsx`, `src/styles.css`, tests when behavior changes, and `README.md` or `docs/ARCHITECTURE.md` if the workflow changes.
 - When changing browser storage shape, update `src/lib/storage.ts`, `src/lib/storage.test.ts`, `README.md`, and `docs/ARCHITECTURE.md`.
+- When changing the config file format, sync merge rules, or the monthly rebuild, update `src/lib/configSync.ts` or `src/lib/monthlyRebuild.ts`, their tests, `README.md` ("Monthly automation"), and `docs/ARCHITECTURE.md`.
 - When changing Spotify scopes or OAuth behavior, update `src/lib/spotifyAuth.ts`, `README.md`, and `docs/ARCHITECTURE.md`.
 - When changing Spotify API behavior, update `src/lib/spotifyApi.ts`, affected UI/service tests, and docs when user-visible behavior changes.
 - When changing rebuild selection behavior, update `src/lib/rebuildEngine.ts`, `src/lib/rebuildEngine.test.ts`, `src/lib/rebuildContractCases.test.ts`, `src/lib/__fixtures__/rebuildContractCases.json`, and the local Flask fixture at `../spotify-playlist-builder/tests/fixtures/rebuild_contract_cases.json`.

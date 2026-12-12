@@ -36,6 +36,9 @@ import type {
   SpotifySession
 } from "./lib/types";
 import { clamp, formatDateTime } from "./lib/utils";
+import { defaultConfigPath, parseRepoReference } from "./lib/configSync";
+import { useGitHubSync } from "./useGitHubSync";
+import type { GitHubSyncStatus } from "./useGitHubSync";
 
 type PickerMode = "target" | "sources";
 
@@ -77,6 +80,19 @@ function renderRebuildState(state: ConfigurationRebuildState): string | null {
   }
 }
 
+function renderSyncStatus(status: GitHubSyncStatus): string {
+  switch (status.type) {
+    case "off":
+      return "Off";
+    case "syncing":
+      return "Syncing…";
+    case "synced":
+      return `Synced ${formatDateTime(status.at)}`;
+    case "error":
+      return status.message;
+  }
+}
+
 function allocationWasRebalanced(allocation: PlaylistRebuildPreview["sourceAllocations"][number]): boolean {
   return allocation.requestedTrackCount !== null && allocation.requestedTrackCount !== allocation.selectedTrackCount;
 }
@@ -100,6 +116,11 @@ export function App(): ReactElement {
   const [activeConfigurationID, setActiveConfigurationID] = useState<string | null>(null);
   const [showsAccountPanel, setShowsAccountPanel] = useState(false);
   const backupImportInputRef = useRef<HTMLInputElement | null>(null);
+  const [automationToken, setAutomationToken] = useState<string | null>(null);
+  const [automationTokenCopied, setAutomationTokenCopied] = useState(false);
+  const [syncForm, setSyncForm] = useState({ repo: "", path: defaultConfigPath, token: "" });
+  const [isConnectingSync, setIsConnectingSync] = useState(false);
+  const gitHubSync = useGitHubSync(snapshot, setSnapshot);
 
   useEffect(() => {
     persistSnapshot(snapshot);
@@ -108,9 +129,11 @@ export function App(): ReactElement {
   useEffect(() => {
     void (async () => {
       try {
-        const nextSession = await completeSpotifyLoginIfPresent();
-        if (nextSession) {
-          setSession(nextSession);
+        const loginResult = await completeSpotifyLoginIfPresent();
+        if (loginResult?.type === "session") {
+          setSession(loginResult.session);
+        } else if (loginResult?.type === "automation") {
+          setAutomationToken(loginResult.refreshToken);
         }
       } catch (error) {
         setErrorMessage(error instanceof Error ? error.message : "Spotify sign-in failed.");
@@ -161,6 +184,79 @@ export function App(): ReactElement {
     setSession(null);
     setPlaylistCache([]);
     setShowsAccountPanel(false);
+  };
+
+  const handleCreateAutomationToken = async () => {
+    setErrorMessage(null);
+    try {
+      await beginSpotifyLogin("automation");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not start Spotify login.");
+    }
+  };
+
+  const handleCopyAutomationToken = async () => {
+    if (!automationToken) {
+      return;
+    }
+    try {
+      await window.navigator.clipboard.writeText(automationToken);
+      setAutomationTokenCopied(true);
+    } catch {
+      setErrorMessage("Could not copy. Select the token and copy it manually.");
+    }
+  };
+
+  const closeAutomationToken = () => {
+    setAutomationToken(null);
+    setAutomationTokenCopied(false);
+  };
+
+  const handleConnectSync = async () => {
+    const repo = parseRepoReference(syncForm.repo);
+    if (!repo) {
+      setErrorMessage("Enter the config repo as owner/repo.");
+      return;
+    }
+    if (!syncForm.token.trim()) {
+      setErrorMessage("Paste a GitHub token with access to the config repo.");
+      return;
+    }
+
+    const target = {
+      ...repo,
+      path: syncForm.path.trim() || defaultConfigPath,
+      token: syncForm.token.trim(),
+      autoSync: true
+    };
+    setErrorMessage(null);
+    setIsConnectingSync(true);
+    try {
+      const remoteCount = await gitHubSync.inspect(target);
+      let keep: "github" | "this-device" = "this-device";
+      if (remoteCount !== null) {
+        const plural = remoteCount === 1 ? "" : "s";
+        if (window.confirm(`GitHub already has ${remoteCount} configuration${plural}. Load them on this device?`)) {
+          keep = "github";
+        } else if (
+          window.confirm(
+            `Overwrite the GitHub copy with this device's ${snapshot.configurations.length} configuration${
+              snapshot.configurations.length === 1 ? "" : "s"
+            }?`
+          )
+        ) {
+          keep = "this-device";
+        } else {
+          return;
+        }
+      }
+      await gitHubSync.connect(target, keep);
+      setSyncForm({ repo: "", path: defaultConfigPath, token: "" });
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not connect GitHub sync.");
+    } finally {
+      setIsConnectingSync(false);
+    }
   };
 
   const handleExportBackup = () => {
@@ -624,6 +720,36 @@ export function App(): ReactElement {
         </main>
       )}
 
+      {automationToken ? (
+        <div className="modal-backdrop">
+          <section className="modal account-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="panel__header">
+              <h2>Automation token</h2>
+              <button className="button button--ghost" onClick={closeAutomationToken}>
+                Done
+              </button>
+            </div>
+            <p className="inline-note">
+              Copy this Spotify refresh token into the <code>SPOTIFY_REFRESH_TOKEN</code> secret of your private
+              config repo (Settings → Secrets and variables → Actions). It is shown only now and is not saved in
+              this browser. Treat it like a password.
+            </p>
+            <textarea
+              className="token-output"
+              readOnly
+              rows={4}
+              value={automationToken}
+              onFocus={(event) => event.target.select()}
+            />
+            <div className="card-actions">
+              <button className="button button--secondary" onClick={() => void handleCopyAutomationToken()}>
+                {automationTokenCopied ? "Copied" : "Copy token"}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
       {showsAccountPanel && session ? (
         <div className="modal-backdrop" onClick={() => setShowsAccountPanel(false)}>
           <section className="modal account-modal" onClick={(event) => event.stopPropagation()}>
@@ -686,6 +812,123 @@ export function App(): ReactElement {
                   className="visually-hidden"
                   onChange={(event) => void handleImportBackup(event)}
                 />
+              </section>
+              <section className="subpanel sync-panel">
+                <div className="panel__header">
+                  <h3>GitHub sync</h3>
+                </div>
+                {gitHubSync.settings ? (
+                  <>
+                    <dl className="account-grid">
+                      <div>
+                        <dt>Repo</dt>
+                        <dd>
+                          {gitHubSync.settings.owner}/{gitHubSync.settings.repo}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>File</dt>
+                        <dd>{gitHubSync.settings.path}</dd>
+                      </div>
+                      <div>
+                        <dt>Status</dt>
+                        <dd className={gitHubSync.status.type === "error" ? "sync-status--error" : undefined}>
+                          {renderSyncStatus(gitHubSync.status)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={gitHubSync.settings.autoSync}
+                        onChange={(event) => gitHubSync.setAutoSync(event.target.checked)}
+                      />
+                      Save changes to GitHub automatically
+                    </label>
+                    <div className="card-actions">
+                      <button
+                        className="button button--secondary"
+                        disabled={gitHubSync.status.type === "syncing"}
+                        onClick={() => void gitHubSync.syncNow()}
+                      >
+                        Save to GitHub
+                      </button>
+                      <button
+                        className="button button--ghost"
+                        disabled={gitHubSync.status.type === "syncing"}
+                        onClick={() => void gitHubSync.reloadFromGitHub()}
+                      >
+                        Load from GitHub
+                      </button>
+                      <button className="button button--ghost" onClick={gitHubSync.disconnect}>
+                        Disconnect
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="inline-note">
+                      Keep configurations in a JSON file in a private GitHub repo. The monthly rebuild reads them
+                      from there, and other devices can load them. Use a fine-grained token limited to that one
+                      repo with Contents read and write.
+                    </p>
+                    <div className="sync-form">
+                      <div className="field">
+                        <label htmlFor="sync-repo">Config repo</label>
+                        <input
+                          id="sync-repo"
+                          value={syncForm.repo}
+                          placeholder="owner/playlist-builder-config"
+                          autoComplete="off"
+                          onChange={(event) => setSyncForm({ ...syncForm, repo: event.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="sync-path">File path</label>
+                        <input
+                          id="sync-path"
+                          value={syncForm.path}
+                          autoComplete="off"
+                          onChange={(event) => setSyncForm({ ...syncForm, path: event.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="sync-token">GitHub token</label>
+                        <input
+                          id="sync-token"
+                          type="password"
+                          value={syncForm.token}
+                          placeholder="github_pat_…"
+                          autoComplete="off"
+                          onChange={(event) => setSyncForm({ ...syncForm, token: event.target.value })}
+                        />
+                      </div>
+                    </div>
+                    <div className="card-actions">
+                      <button
+                        className="button button--secondary"
+                        disabled={isConnectingSync}
+                        onClick={() => void handleConnectSync()}
+                      >
+                        {isConnectingSync ? "Connecting…" : "Connect GitHub sync"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+              <section className="subpanel automation-panel">
+                <div className="panel__header">
+                  <h3>Monthly automation</h3>
+                </div>
+                <p className="inline-note">
+                  Create a separate Spotify token for the monthly rebuild in your config repo. It is shown once and never
+                  stored in this browser, so it does not interfere with this session.
+                </p>
+                <div className="card-actions">
+                  <button className="button button--secondary" onClick={() => void handleCreateAutomationToken()}>
+                    Create automation token
+                  </button>
+                </div>
               </section>
             </div>
           </section>

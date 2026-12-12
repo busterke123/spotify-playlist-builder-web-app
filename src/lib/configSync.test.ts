@@ -1,0 +1,125 @@
+import { describe, expect, test, vi } from "vitest";
+import {
+  fetchRemoteSnapshot,
+  mergeLocalIntoRemote,
+  parseRepoReference,
+  updateRemoteSnapshot
+} from "./configSync";
+import { createSnapshotBackup, mergeRebuildHistory } from "./storage";
+import type { ConfigurationStoreSnapshot, PlaylistConfigurationDraft, RebuildHistoryEntry } from "./types";
+
+const target = { owner: "me", repo: "config", path: "playlist-builder.json", token: "token" };
+
+function configuration(id: string): PlaylistConfigurationDraft {
+  return {
+    id,
+    name: `Config ${id}`,
+    targetPlaylistName: "Target",
+    targetPlaylistID: "target",
+    sourcePlaylists: [{ id: "s", playlistName: "Source", playlistID: "source" }],
+    targetTrackCount: 10,
+    selectionMode: "random",
+    isArchived: false
+  };
+}
+
+function historyEntry(id: string, finishedAt: string): RebuildHistoryEntry {
+  return {
+    id,
+    configurationID: "a",
+    finishedAt,
+    status: "succeeded",
+    rebuiltTrackCount: 10,
+    skippedDuplicateTrackCount: 0,
+    skippedLocalTrackCount: 0,
+    skippedInvalidTrackCount: 0,
+    sourceAllocations: [],
+    errorMessage: null
+  };
+}
+
+function snapshotOf(configurations: PlaylistConfigurationDraft[], history: RebuildHistoryEntry[] = []): ConfigurationStoreSnapshot {
+  return { configurations, rebuildHistoryByConfigurationID: history.length ? { a: history } : {} };
+}
+
+function fileResponse(snapshot: ConfigurationStoreSnapshot, sha: string): Response {
+  const bytes = new TextEncoder().encode(createSnapshotBackup(snapshot));
+  const content = btoa(String.fromCharCode(...bytes));
+  return new Response(JSON.stringify({ content, sha, encoding: "base64" }), { status: 200 });
+}
+
+describe("configSync", () => {
+  test("parses owner/repo and GitHub URLs", () => {
+    expect(parseRepoReference("me/config")).toEqual({ owner: "me", repo: "config" });
+    expect(parseRepoReference("https://github.com/me/config.git")).toEqual({ owner: "me", repo: "config" });
+    expect(parseRepoReference("not a repo")).toBeNull();
+  });
+
+  test("merges history from both sides by id, newest first", () => {
+    const merged = mergeRebuildHistory(
+      { a: [historyEntry("1", "2026-01-01T00:00:00Z")] },
+      { a: [historyEntry("2", "2026-02-01T00:00:00Z"), historyEntry("1", "2026-01-01T00:00:00Z")] }
+    );
+    expect(merged.a.map((entry) => entry.id)).toEqual(["2", "1"]);
+  });
+
+  test("a browser save keeps local configurations and remote history", () => {
+    const local = snapshotOf([configuration("local")]);
+    const remote = snapshotOf([configuration("remote")], [historyEntry("job", "2026-02-01T00:00:00Z")]);
+    const merged = mergeLocalIntoRemote(local, remote);
+    expect(merged.configurations.map((item) => item.id)).toEqual(["local"]);
+    expect(merged.rebuildHistoryByConfigurationID.a.map((entry) => entry.id)).toEqual(["job"]);
+  });
+
+  test("reads and decodes the config file", async () => {
+    const snapshot = snapshotOf([configuration("a")]);
+    const fetchMock = vi.fn().mockResolvedValue(fileResponse(snapshot, "sha-1"));
+    const remote = await fetchRemoteSnapshot(target, fetchMock);
+    expect(remote.sha).toBe("sha-1");
+    expect(remote.snapshot.configurations[0].id).toBe("a");
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.github.com/repos/me/config/contents/playlist-builder.json");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer token");
+  });
+
+  test("treats a missing file in a reachable repo as empty", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    const remote = await fetchRemoteSnapshot(target, fetchMock);
+    expect(remote.sha).toBeNull();
+    expect(remote.snapshot.configurations).toEqual([]);
+  });
+
+  test("reports an unreachable repo instead of treating it as empty", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 404 }));
+    await expect(fetchRemoteSnapshot(target, fetchMock)).rejects.toThrow("check the repo name");
+  });
+
+  test("retries a write after a conflict with the latest remote state", async () => {
+    const first = snapshotOf([configuration("a")]);
+    const second = snapshotOf([configuration("a")], [historyEntry("job", "2026-02-01T00:00:00Z")]);
+    const writes: Array<{ sha?: string }> = [];
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { sha?: string };
+        writes.push(body);
+        return body.sha === "sha-1"
+          ? new Response("{}", { status: 409 })
+          : new Response(JSON.stringify({ content: { sha: "sha-3" } }), { status: 200 });
+      }
+      return writes.length === 0 ? fileResponse(first, "sha-1") : fileResponse(second, "sha-2");
+    });
+
+    const written = await updateRemoteSnapshot(
+      target,
+      (remote) => mergeLocalIntoRemote(snapshotOf([configuration("b")]), remote),
+      "test",
+      fetchMock as unknown as typeof fetch
+    );
+
+    expect(writes.map((write) => write.sha)).toEqual(["sha-1", "sha-2"]);
+    expect(written.configurations.map((item) => item.id)).toEqual(["b"]);
+    expect(written.rebuildHistoryByConfigurationID.a.map((entry) => entry.id)).toEqual(["job"]);
+  });
+});

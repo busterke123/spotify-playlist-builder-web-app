@@ -56,6 +56,18 @@ _Avoid_: database, backend state.
 A versioned JSON file exported from the browser snapshot and imported later to replace the current browser snapshot after confirmation.
 _Avoid_: sync file; backups do not merge across devices.
 
+**Config repo**:
+An optional private GitHub repo holding the browser snapshot as a backup-format JSON file (default `playlist-builder.json`). The app pushes configurations to it and the monthly rebuild reads them from it. Rebuild history from both sides is merged by entry id.
+_Avoid_: backend, database; it is a file written through the GitHub contents API.
+
+**Monthly rebuild**:
+The scheduled GitHub Actions run in the config repo, which calls this repo's reusable `.github/workflows/monthly-rebuild.yml` at a pinned commit, rebuilds every active configuration and reports to ntfy. It runs without a preview step.
+_Avoid_: cron server, worker.
+
+**Automation token**:
+A Spotify refresh token from a separate PKCE login made for the monthly rebuild. It is shown once in the app, kept only in the config repo's `SPOTIFY_REFRESH_TOKEN` Actions secret, and never stored in the browser.
+_Avoid_: browser session token.
+
 **Spotify session**:
 The access token, refresh token, expiry, and scope string stored under `spotify-playlist-builder.spotify-session` in `localStorage`.
 _Avoid_: server session.
@@ -94,7 +106,7 @@ The web app stores archived configurations with `isArchived: true`. User-facing 
 Preview reads sources and selects tracks without writing. Rebuild applies an accepted preview and replaces the target playlist contents.
 
 **Browser storage vs account storage**:
-Configurations, rebuild history, and sessions are stored in the current browser, not in Spotify and not in a backend. Backups replace snapshots; they do not merge.
+Configurations, rebuild history, and sessions are stored in the current browser, not in Spotify and not in a backend. Backups replace snapshots; they do not merge. With GitHub sync on, configurations also live in the config repo: opening the app loads the GitHub copy, saving pushes this browser's copy, and rebuild history merges.
 
 **Playlist ID vs playlist reference**:
 The web app stores Spotify playlist IDs selected from the user's account playlists. The local Flask app accepts broader playlist references such as URLs, URIs, and IDs.

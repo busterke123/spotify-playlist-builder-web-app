@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { ensureValidSession, storeSession } from "./spotifyAuth";
+import { completeSpotifyLoginIfPresent, ensureValidSession, storeSession } from "./spotifyAuth";
 import type { SpotifySession } from "./types";
 
 function makeSession(): SpotifySession {
@@ -60,5 +60,26 @@ describe("spotifyAuth", () => {
     expect(window.localStorage.getItem("spotify-playlist-builder.spotify-session")).toContain(
       "new-access-token"
     );
+  });
+
+  test("an automation login returns the refresh token without storing a browser session", async () => {
+    window.sessionStorage.setItem(
+      "spotify-playlist-builder.auth-state",
+      JSON.stringify({ state: "abc", codeVerifier: "verifier", purpose: "automation" })
+    );
+    window.history.replaceState({}, "", "/?code=auth-code&state=abc");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({ access_token: "access", refresh_token: "automation-refresh", expires_in: 3600 })
+      })
+    );
+
+    const result = await completeSpotifyLoginIfPresent();
+
+    expect(result).toEqual({ type: "automation", refreshToken: "automation-refresh" });
+    expect(window.localStorage.getItem("spotify-playlist-builder.spotify-session")).toBeNull();
+    expect(window.location.search).toBe("");
   });
 });
