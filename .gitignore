@@ -8,3 +8,5 @@ coverage
 .worktrees
 *.tsbuildinfo
 automation-dist
+.serena
+docs/superpowers
