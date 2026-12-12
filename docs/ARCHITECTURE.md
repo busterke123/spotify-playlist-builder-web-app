@@ -7,12 +7,12 @@ type: explanation
 
 Spotify Playlist Builder Web App is a static React/Vite browser application. It uses Spotify Authorization Code with PKCE, stores playlist-building state in browser storage, calls Spotify APIs directly from the browser, and deploys as static files.
 
-Optionally, the browser snapshot syncs to a JSON file in a private GitHub config repo, and a scheduled GitHub Actions job (the monthly rebuild) runs the same rebuild code headlessly against that file. Both stay inside GitHub: there is still no application server or database.
+Optionally, the browser snapshot syncs to a JSON file in a private GitHub config repo, and a scheduled GitHub Actions job (the scheduled rebuild) runs the same rebuild code headlessly against that file. Both stay inside GitHub: there is still no application server or database.
 
 ## Goals
 
 - Keep Spotify playlist configuration and rebuild workflows usable from a hosted browser UI.
-- Keep the runtime static: no backend service, database, queue, or always-on worker. The only server-side pieces are the optional GitHub config repo file and the scheduled GitHub Actions monthly rebuild.
+- Keep the runtime static: no backend service, database, queue, or always-on worker. The only server-side pieces are the optional GitHub config repo file and the scheduled GitHub Actions scheduled rebuild.
 - Keep OAuth client-side with PKCE and no Spotify client secret.
 - Keep shared rebuild selection behavior aligned with the local Flask app through mirrored contract fixtures.
 
@@ -129,12 +129,12 @@ The service fetches all source tracks before building a preview, then applies a 
 - **Interfaces:** `src/lib/configSync.ts` (GitHub contents API, merge rules) and `src/useGitHubSync.ts` (React hook: pull on open, debounced push after changes).
 - **Key data:** `spotify-playlist-builder.github-sync.v1` (repo, path, fine-grained token, auto-sync flag), `spotify-playlist-builder.github-sync.pending`, the file `sha` for optimistic concurrency.
 
-On open the app pulls: GitHub configurations win, except that an empty GitHub copy never replaces a device's configurations (the device pushes instead). After a change it pushes: this browser's configurations win. Rebuild history is merged by entry id in both directions (`mergeRebuildHistory` in `storage.ts`). Writes send the last-read `sha`; on a 409/422 conflict the write re-reads and retries. A push that never finished is retried on the next open before any pull, so offline edits are not overwritten.
+On open the app pulls: GitHub configurations win, except that an empty GitHub copy never replaces a device's configurations (the device pushes instead). After a change it pushes: this browser's configurations win. Rebuild history is merged by entry id in both directions (`mergeRebuildHistory` in `storage.ts`). Writes send the last-read `sha`; on a 409/422 conflict the write re-reads and retries. A push that never finished is retried on the next open before any pull, so offline edits are not overwritten. When a push finishes, edits made while it was in flight are merged on top of what was written and pushed next, instead of being replaced. With automatic saving off, every local change is still flagged as pending; the next open then neither pulls nor pushes and shows the changes as not saved until the user saves or loads the GitHub copy.
 
-### Monthly Rebuild
+### Scheduled Rebuild
 
 - **Responsibility:** rebuild every active configuration on a schedule and report the outcome.
-- **Interfaces:** `src/lib/monthlyRebuild.ts` (environment-free logic and ntfy formatting), `automation/monthly-rebuild.ts` (Node entry point), `.github/workflows/monthly-rebuild.yml` (reusable workflow, `workflow_call` only, called from the private config repo).
+- **Interfaces:** `src/lib/scheduledRebuild.ts` (environment-free logic and ntfy formatting), `automation/scheduled-rebuild.ts` (Node entry point), `.github/workflows/scheduled-rebuild.yml` (reusable workflow, `workflow_call` only, called from the private config repo).
 - **Key data:** config repo Actions secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_REFRESH_TOKEN`, `NTFY_TOPIC`, `SECRETS_WRITE_TOKEN`, optional `NTFY_ACCESS_TOKEN`; variables `CONFIG_PATH`, `NTFY_SERVER`; the commit hash the config repo pins.
 
 The config repo's workflow is a schedule plus a call to this repo's reusable workflow at a pinned commit, so it runs in the config repo's context. A `resolve` job reads the called workflow's commit from the job OIDC token (`job_workflow_sha`), because no context exposes it. The `build` job checks out this repo at that commit without secrets and bundles the script. The `rebuild` job runs the bundle and reads/writes the config file with the config repo's `GITHUB_TOKEN` (`contents: write`).
@@ -157,7 +157,7 @@ The fixture content must match the local Flask app fixture at `../spotify-playli
 - **Preview:** UI fetches source playlist tracks from Spotify, passes rows to the rebuild engine, and displays selected counts plus skipped duplicate/local/unavailable track counts before any write.
 - **Rebuild:** UI applies an accepted preview, replaces target playlist items through Spotify Web API calls, and records a rebuild history entry in browser storage.
 - **GitHub sync:** the app reads the config file on open and writes it after changes, merging rebuild history.
-- **Monthly rebuild:** GitHub Actions refreshes the automation token, reads the config file, rebuilds active configurations without a preview step, writes history back to the config file, saves a rotated refresh token to its secret, and notifies ntfy.
+- **Scheduled rebuild:** GitHub Actions refreshes the automation token, reads the config file, rebuilds active configurations without a preview step, writes history back to the config file, saves a rotated refresh token to its secret, and notifies ntfy.
 
 ## Deployment And Runtime
 
@@ -171,8 +171,8 @@ The fixture content must match the local Flask app fixture at `../spotify-playli
 
 ## Operational Concerns
 
-- **Observability:** no backend logs or metrics exist. User-visible errors are held in React state and shown in the UI. The monthly rebuild reports through ntfy and the Actions run log.
-- **Security:** without GitHub sync, tokens and configurations are browser-local. The app has no server-side users and no Spotify client secret. Do not expose `.env` values or browser backup contents in logs/docs. The monthly rebuild adds GitHub as a trust boundary: it runs in the private config repo, one commit hash pins both the workflow and the app code, only a code-free `resolve` job may request an OIDC token, its `build` job installs that commit without secrets, its `rebuild` job runs the bundled script without installing anything, actions are pinned to commit hashes, credentials are masked, and each personal GitHub token is scoped to the config repo and one permission. See README "Security model".
+- **Observability:** no backend logs or metrics exist. User-visible errors are held in React state and shown in the UI. The scheduled rebuild reports through ntfy and the Actions run log.
+- **Security:** without GitHub sync, tokens and configurations are browser-local. The app has no server-side users and no Spotify client secret. Do not expose `.env` values or browser backup contents in logs/docs. The scheduled rebuild adds GitHub as a trust boundary: it runs in the private config repo, one commit hash pins both the workflow and the app code, only a code-free `resolve` job may request an OIDC token, its `build` job installs that commit without secrets, its `rebuild` job runs the bundled script without installing anything, actions are pinned to commit hashes, credentials are masked, and each personal GitHub token is scoped to the config repo and one permission. See README "Security model".
 - **Persistence:** `localStorage` can be cleared by browser settings or privacy features. Snapshot backups are the only portable copy mechanism.
 - **Concurrency:** the UI allows one active rebuild/preview operation at a time through `activeConfigurationID` state.
 - **Performance:** source playlist reads are paged at Spotify limits. Target playlist writes are batched in groups of 100 URIs.

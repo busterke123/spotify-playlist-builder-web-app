@@ -3,7 +3,7 @@ import type { ConfigurationStoreSnapshot } from "./types";
 
 /**
  * Syncs the configuration snapshot with a JSON file in a private GitHub repo,
- * using the GitHub contents API. The browser and the monthly rebuild job both
+ * using the GitHub contents API. The browser and the scheduled rebuild job both
  * read and write the same file, so configurations never need a manual export.
  */
 
@@ -191,7 +191,7 @@ export async function writeRemoteSnapshot(
 
 /**
  * Reads the remote file, lets `merge` combine it with local state, and writes
- * the result. Retries when another writer (the browser or the monthly job)
+ * the result. Retries when another writer (the browser or the scheduled job)
  * changed the file in between. Returns the snapshot that was written.
  */
 export async function updateRemoteSnapshot(

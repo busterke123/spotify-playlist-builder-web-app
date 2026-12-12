@@ -8,7 +8,7 @@
     "build": "tsc --noEmit -p tsconfig.app.json && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "build:automation": "tsc --noEmit -p tsconfig.automation.json && esbuild automation/monthly-rebuild.ts --bundle --platform=node --format=esm --target=node20 --outfile=automation-dist/monthly-rebuild.mjs"
+    "build:automation": "tsc --noEmit -p tsconfig.automation.json && esbuild automation/scheduled-rebuild.ts --bundle --platform=node --format=esm --target=node20 --outfile=automation-dist/scheduled-rebuild.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

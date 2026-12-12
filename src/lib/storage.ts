@@ -250,7 +250,7 @@ export function recordRebuildHistory(
 
 /**
  * Combines rebuild history from two snapshots (for example this browser and the
- * GitHub config repo, where the monthly job records its runs). Entries are
+ * GitHub config repo, where the scheduled job records its runs). Entries are
  * matched by id, newest first, capped per configuration.
  */
 export function mergeRebuildHistory(

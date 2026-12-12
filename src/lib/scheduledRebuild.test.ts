@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { formatReportNotification, runMonthlyRebuild, sendNtfyNotification } from "./monthlyRebuild";
+import { formatReportNotification, runScheduledRebuild, sendNtfyNotification } from "./scheduledRebuild";
 import { createSnapshotBackup } from "./storage";
 import type { ConfigurationStoreSnapshot, PlaylistConfigurationDraft } from "./types";
 
@@ -24,7 +24,7 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
 }
 
-describe("monthlyRebuild", () => {
+describe("scheduledRebuild", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -75,7 +75,7 @@ describe("monthlyRebuild", () => {
 
     const rotated: string[] = [];
     const secrets: string[] = [];
-    const report = await runMonthlyRebuild({
+    const report = await runScheduledRebuild({
       configTarget: { owner: "me", repo: "config", path: "playlist-builder.json", token: "gh" },
       spotifyClientID: "client",
       spotifyRefreshToken: "refresh-1",
@@ -127,7 +127,7 @@ describe("monthlyRebuild", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const report = await runMonthlyRebuild({
+    const report = await runScheduledRebuild({
       configTarget: { owner: "me", repo: "config", path: "playlist-builder.json", token: "gh" },
       spotifyClientID: "client",
       spotifyRefreshToken: "refresh",
@@ -148,7 +148,7 @@ describe("monthlyRebuild", () => {
       vi.fn(async () => new Response('{"error":"invalid_grant"}', { status: 400 }))
     );
     await expect(
-      runMonthlyRebuild({
+      runScheduledRebuild({
         configTarget: { owner: "me", repo: "config", path: "p.json", token: "gh" },
         spotifyClientID: "client",
         spotifyRefreshToken: "refresh",

@@ -1,15 +1,15 @@
-// Entry point for the scheduled GitHub Actions rebuild (.github/workflows/monthly-rebuild.yml).
-// Bundled by `npm run build:automation` into automation-dist/monthly-rebuild.mjs, which the
+// Entry point for the scheduled GitHub Actions rebuild (.github/workflows/scheduled-rebuild.yml).
+// Bundled by `npm run build:automation` into automation-dist/scheduled-rebuild.mjs, which the
 // workflow runs with plain Node and no installed dependencies.
 import { writeFileSync } from "node:fs";
 import { defaultConfigPath, parseRepoReference } from "../src/lib/configSync";
 import {
   formatReportNotification,
   reportHasFailures,
-  runMonthlyRebuild,
+  runScheduledRebuild,
   sendNtfyNotification
-} from "../src/lib/monthlyRebuild";
-import type { NtfyNotification } from "../src/lib/monthlyRebuild";
+} from "../src/lib/scheduledRebuild";
+import type { NtfyNotification } from "../src/lib/scheduledRebuild";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -66,7 +66,7 @@ async function main(): Promise<number> {
   const rotatedTokenFile = process.env.ROTATED_TOKEN_FILE;
   const dryRun = process.env.DRY_RUN === "true";
 
-  const report = await runMonthlyRebuild({
+  const report = await runScheduledRebuild({
     configTarget: {
       ...repo,
       path: process.env.CONFIG_PATH?.trim() || defaultConfigPath,
@@ -100,7 +100,7 @@ main()
     console.log(`::error::${message}`);
     try {
       await notify({
-        title: "Monthly playlist rebuild failed",
+        title: "Scheduled playlist rebuild failed",
         message,
         priority: 4,
         tags: ["rotating_light", "headphones"]
