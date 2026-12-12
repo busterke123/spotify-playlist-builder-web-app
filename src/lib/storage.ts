@@ -60,6 +60,7 @@ function parseConfiguration(value: unknown, index: number): PlaylistConfiguratio
     typeof value.targetTrackCount !== "number" ||
     (value.selectionMode !== "random" && value.selectionMode !== "percent") ||
     typeof value.isArchived !== "boolean" ||
+    (value.updatedAt !== undefined && typeof value.updatedAt !== "string") ||
     !Array.isArray(value.sourcePlaylists)
   ) {
     throw new Error(`Configuration ${index + 1} is missing required fields.`);
@@ -75,7 +76,8 @@ function parseConfiguration(value: unknown, index: number): PlaylistConfiguratio
     ),
     targetTrackCount: value.targetTrackCount,
     selectionMode: value.selectionMode,
-    isArchived: value.isArchived
+    isArchived: value.isArchived,
+    ...(typeof value.updatedAt === "string" ? { updatedAt: value.updatedAt } : {})
   };
 }
 
@@ -212,24 +214,26 @@ export function parseSnapshotBackup(rawValue: string): ConfigurationStoreSnapsho
 
 export function saveConfiguration(
   snapshot: ConfigurationStoreSnapshot,
-  draft: PlaylistConfigurationDraft
+  draft: PlaylistConfigurationDraft,
+  now: string = new Date().toISOString()
 ): ConfigurationStoreSnapshot {
   const configurations = snapshot.configurations.filter((configuration) => configuration.id !== draft.id);
   return {
     ...snapshot,
-    configurations: [draft, ...configurations]
+    configurations: [{ ...draft, updatedAt: now }, ...configurations]
   };
 }
 
 export function setArchiveState(
   snapshot: ConfigurationStoreSnapshot,
   configurationID: string,
-  isArchived: boolean
+  isArchived: boolean,
+  now: string = new Date().toISOString()
 ): ConfigurationStoreSnapshot {
   return {
     ...snapshot,
     configurations: snapshot.configurations.map((configuration) =>
-      configuration.id === configurationID ? { ...configuration, isArchived } : configuration
+      configuration.id === configurationID ? { ...configuration, isArchived, updatedAt: now } : configuration
     )
   };
 }

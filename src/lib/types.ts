@@ -16,6 +16,8 @@ export interface PlaylistConfigurationDraft {
   targetTrackCount: number;
   selectionMode: SelectionMode;
   isArchived: boolean;
+  /** When this configuration was last edited, archived or restored. Sync keeps the newer copy. */
+  updatedAt?: string;
 }
 
 export interface PlaylistSummary {

@@ -116,4 +116,61 @@ describe("useGitHubSync", () => {
     expect(window.localStorage.getItem(pendingKey)).toBe("1");
     expect(updateRemoteSnapshot).not.toHaveBeenCalled();
   });
+
+  test("on open, a newer edit on this device survives and is pushed", async () => {
+    storeSettings(true);
+    const remoteA = { ...configuration("a"), name: "GitHub", updatedAt: "2026-12-12T09:00:00Z" };
+    const localA = { ...configuration("a"), name: "This device", updatedAt: "2026-12-12T10:00:00Z" };
+    fetchRemoteSnapshot.mockResolvedValue({
+      snapshot: { configurations: [remoteA, configuration("b")], rebuildHistoryByConfigurationID: {} },
+      sha: "sha-1"
+    });
+    updateRemoteSnapshot.mockImplementation(async (_target, merge) =>
+      merge({ configurations: [remoteA, configuration("b")], rebuildHistoryByConfigurationID: {} }, true)
+    );
+
+    const { result } = renderSync({ configurations: [localA], rebuildHistoryByConfigurationID: {} });
+
+    await waitFor(() => expect(updateRemoteSnapshot).toHaveBeenCalledTimes(1), { timeout: 4000 });
+    await waitFor(() => expect(result.current.sync.status.type).toBe("synced"));
+    expect(result.current.snapshot.configurations.map((item) => item.name)).toEqual(["This device", "Config b"]);
+  });
+
+  test("Load from GitHub replaces this device's configurations", async () => {
+    storeSettings(false);
+    fetchRemoteSnapshot.mockResolvedValue({ snapshot: snapshotOf("a"), sha: "sha-1" });
+
+    const { result } = renderSync(snapshotOf("a"));
+    await waitFor(() => expect(result.current.sync.status.type).toBe("synced"));
+    act(() =>
+      result.current.setSnapshot({
+        configurations: [configuration("a"), { ...configuration("local-only"), updatedAt: "2026-12-12T10:00:00Z" }],
+        rebuildHistoryByConfigurationID: {}
+      })
+    );
+    await waitFor(() => expect(result.current.sync.status.type).toBe("unsaved"));
+
+    await act(async () => result.current.sync.reloadFromGitHub());
+
+    expect(ids(result.current.snapshot)).toEqual(["a"]);
+    expect(window.localStorage.getItem(pendingKey)).toBeNull();
+  });
+
+  test("after a backup import, the next save replaces the GitHub list", async () => {
+    storeSettings(true);
+    fetchRemoteSnapshot.mockResolvedValue({ snapshot: snapshotOf("a", "b"), sha: "sha-1" });
+    updateRemoteSnapshot.mockImplementation(async (_target, merge) => merge(snapshotOf("a", "b"), true));
+
+    const { result } = renderSync(snapshotOf("a", "b"));
+    await waitFor(() => expect(result.current.sync.status.type).toBe("synced"));
+
+    act(() => {
+      result.current.sync.replaceOnNextSave();
+      result.current.setSnapshot(snapshotOf("imported"));
+    });
+
+    await waitFor(() => expect(updateRemoteSnapshot).toHaveBeenCalledTimes(1), { timeout: 4000 });
+    await waitFor(() => expect(window.localStorage.getItem(pendingKey)).toBeNull());
+    expect(ids(result.current.snapshot)).toEqual(["imported"]);
+  });
 });

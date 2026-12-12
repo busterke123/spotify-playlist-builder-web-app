@@ -106,7 +106,7 @@ The web app stores archived configurations with `isArchived: true`. User-facing 
 Preview reads sources and selects tracks without writing. Rebuild applies an accepted preview and replaces the target playlist contents.
 
 **Browser storage vs account storage**:
-Configurations, rebuild history, and sessions are stored in the current browser, not in Spotify and not in a backend. Backups replace snapshots; they do not merge. With GitHub sync on, configurations also live in the config repo: opening the app loads the GitHub copy unless this device has changes not yet saved to GitHub, saving pushes this browser's copy, and rebuild history merges.
+Configurations, rebuild history, and sessions are stored in the current browser, not in Spotify and not in a backend. Backups replace snapshots; they do not merge. With GitHub sync on, configurations also live in the config repo: opening the app and saving both merge configurations by id with the newest edit winning, unsaved changes on this device are never overwritten on open, and rebuild history merges.
 
 **Playlist ID vs playlist reference**:
 The web app stores Spotify playlist IDs selected from the user's account playlists. The local Flask app accepts broader playlist references such as URLs, URIs, and IDs.
