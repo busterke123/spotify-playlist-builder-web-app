@@ -50,7 +50,7 @@ Default response style is caveman lite.
 - `.github/workflows/scheduled-rebuild.yml`: reusable scheduled rebuild workflow, called from the private config repo at a pinned commit.
 - `src/lib/__fixtures__/rebuildContractCases.json`: mirrored rebuild contract fixture shared with the local Flask app.
 - `src/lib/*.test.ts`, `src/*.test.tsx`: Vitest coverage for storage, sync, rebuild behavior, contract fixtures, and an App smoke test.
-- `.github/workflows/release.yml`: on a `v*` tag, builds the scheduled rebuild bundle, attests it and publishes it as a release asset.
+- `.github/workflows/release.yml`: builds, attests and publishes the scheduled rebuild bundle as a release; runs on rebuild-relevant pushes to main (next patch version), on `v*` tags, and by hand.
 - `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow.
 - `vite.config.ts`: Vite and Vitest configuration, including relative static asset base.
 - `package.json`: npm scripts and dependency manifest.

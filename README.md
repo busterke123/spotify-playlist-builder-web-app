@@ -157,7 +157,7 @@ The reusable workflow only has a `workflow_call` trigger, so it never runs in th
 ### One-time setup
 
 1. Create a **private** repo for the config, for example `playlist-builder-config`.
-2. Release a commit on `main`: push a tag (`git tag v1.0.0 && git push origin v1.0.0`), or run Actions → Release rebuild script on `main` with version `v1.0.0`. Wait for the Release workflow to finish. Add `.github/workflows/scheduled-rebuild.yml` to the config repo, pinned to that tagged commit. It calls `busterke123/spotify-playlist-builder-web-app/.github/workflows/scheduled-rebuild.yml@<commit>` with `permissions: contents: write, id-token: write` and passes the secrets below by name. See the config repo's README.
+2. Make sure a release exists (Actions → Release rebuild script → Run workflow on `main` creates one). Pin the config repo to its commit with a `# vX.Y.Z` comment after the hash, and add `.github/dependabot.yml` for the `github-actions` ecosystem so new releases arrive as PRs. Add `.github/workflows/scheduled-rebuild.yml` to the config repo, pinned to that tagged commit. It calls `busterke123/spotify-playlist-builder-web-app/.github/workflows/scheduled-rebuild.yml@<commit>` with `permissions: contents: write, id-token: write` and passes the secrets below by name. See the config repo's README.
 3. Create a fine-grained GitHub token for **the browser**: only the config repo, permission Contents: read and write. In the app, open Account → GitHub sync, enter `owner/playlist-builder-config` and the token, and connect.
 4. Create a second fine-grained token for **saving rotated Spotify tokens**: only the config repo, permission Secrets: read and write.
 5. In the app, open Account → Create automation token, sign in to Spotify, and copy the token.
@@ -189,7 +189,7 @@ Optional variables: `CONFIG_PATH` (default `playlist-builder.json`) and `NTFY_SE
 
 ### Maintenance
 
-- To ship a change to the scheduled rebuild: merge to `main`, then either push a tag (`git tag vX.Y.Z <commit> && git push origin vX.Y.Z`) or, from a phone, open Actions → Release rebuild script → Run workflow on `main` with the new version; wait for the Release workflow, then put that commit's full hash in the config repo workflow. A pinned commit without a release fails the run with a message saying so.
+- Shipping a change to the scheduled rebuild is automatic up to one approval: merging a change to `src/lib/`, `automation/`, the npm manifests, `tsconfig.automation.json` or the two rebuild workflows publishes the next patch release (`v1.0.0` → `v1.0.1`). Dependabot in the config repo opens a PR the next morning that pins the new release; merge it. For a minor or major version, run Actions → Release rebuild script on `main` with that version, or push the tag yourself.
 - Optionally turn on release immutability (Settings → General → Releases) so a published release asset cannot be replaced. The attestation check already rejects a replaced file.
 - If the run reports that Spotify rejected the refresh token, create a new automation token in the app and update `SPOTIFY_REFRESH_TOKEN`.
 - Renew both GitHub tokens before they expire; put the expiry dates in your calendar. An expired browser token shows as a sync error in Account → GitHub sync. An expired `SECRETS_WRITE_TOKEN` only shows when Spotify next rotates the automation token: that run fails and you have to create a new automation token.
