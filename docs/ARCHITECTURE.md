@@ -7,10 +7,12 @@ type: explanation
 
 Spotify Playlist Builder Web App is a static React/Vite browser application. It uses Spotify Authorization Code with PKCE, stores playlist-building state in browser storage, calls Spotify APIs directly from the browser, and deploys as static files.
 
+Optionally, the browser snapshot syncs to a JSON file in a private GitHub config repo, and a scheduled GitHub Actions job (the monthly rebuild) runs the same rebuild code headlessly against that file. Both stay inside GitHub: there is still no application server or database.
+
 ## Goals
 
 - Keep Spotify playlist configuration and rebuild workflows usable from a hosted browser UI.
-- Keep the runtime static: no backend service, server-side token storage, database, queue, or worker.
+- Keep the runtime static: no backend service, database, queue, or always-on worker. The only server-side pieces are the optional GitHub config repo file and the scheduled GitHub Actions monthly rebuild.
 - Keep OAuth client-side with PKCE and no Spotify client secret.
 - Keep shared rebuild selection behavior aligned with the local Flask app through mirrored contract fixtures.
 
@@ -20,7 +22,8 @@ Spotify Playlist Builder Web App is a static React/Vite browser application. It 
 - Reading saved local filesystem paths from the browser.
 - Running the Python DJ library parser stack.
 - Full feature parity with the local Flask app.
-- Multi-device sync or server-side configuration storage.
+- Real-time multi-device sync. GitHub sync is last-writer-wins for configurations; it is not a collaborative store.
+- Storing Spotify tokens anywhere except the browser and, for the automation token only, a GitHub Actions secret.
 
 ## Boundary With Local Flask App
 
@@ -120,6 +123,22 @@ The engine skips local-only and unavailable Spotify tracks, deduplicates globall
 
 The service fetches all source tracks before building a preview, then applies a preview by replacing the target playlist contents.
 
+### GitHub Config Sync
+
+- **Responsibility:** read and write the browser snapshot as a JSON file in a private GitHub repo.
+- **Interfaces:** `src/lib/configSync.ts` (GitHub contents API, merge rules) and `src/useGitHubSync.ts` (React hook: pull on open, debounced push after changes).
+- **Key data:** `spotify-playlist-builder.github-sync.v1` (repo, path, fine-grained token, auto-sync flag), `spotify-playlist-builder.github-sync.pending`, the file `sha` for optimistic concurrency.
+
+On open the app pulls: GitHub configurations win. After a change it pushes: this browser's configurations win. Rebuild history is merged by entry id in both directions (`mergeRebuildHistory` in `storage.ts`). Writes send the last-read `sha`; on a 409/422 conflict the write re-reads and retries. A push that never finished is retried on the next open before any pull, so offline edits are not overwritten.
+
+### Monthly Rebuild
+
+- **Responsibility:** rebuild every active configuration on a schedule and report the outcome.
+- **Interfaces:** `src/lib/monthlyRebuild.ts` (environment-free logic and ntfy formatting), `automation/monthly-rebuild.ts` (Node entry point), `.github/workflows/monthly-rebuild.yml`.
+- **Key data:** Actions secrets `CONFIG_REPO`, `CONFIG_REPO_TOKEN`, `SECRETS_WRITE_TOKEN`, `SPOTIFY_REFRESH_TOKEN`, `NTFY_TOPIC`, optional `NTFY_ACCESS_TOKEN`; variables `CONFIG_PATH`, `NTFY_SERVER`.
+
+The job refreshes the automation token first (and hands a rotated refresh token back to the workflow, which saves it with `gh secret set`), reads the config file, runs `preparePreview` and `applyPreview` per active configuration, records history entries back into the config file, and posts a summary to ntfy. `setSessionValidator` in `spotifyApi.ts` swaps the browser token refresh for a storage-free one. The automation token comes from a separate PKCE login (`beginSpotifyLogin("automation")`) so the browser session and the job never invalidate each other's refresh token.
+
 ### Contract Tests
 
 - **Responsibility:** keep rebuild behavior aligned between the TypeScript browser app and the Python local app.
@@ -135,6 +154,8 @@ The fixture content must match the local Flask app fixture at `../spotify-playli
 - **Backup:** UI serializes the browser snapshot into a versioned JSON file; import validates a selected JSON backup and replaces the current snapshot after confirmation.
 - **Preview:** UI fetches source playlist tracks from Spotify, passes rows to the rebuild engine, and displays selected counts plus skipped duplicate/local/unavailable track counts before any write.
 - **Rebuild:** UI applies an accepted preview, replaces target playlist items through Spotify Web API calls, and records a rebuild history entry in browser storage.
+- **GitHub sync:** the app reads the config file on open and writes it after changes, merging rebuild history.
+- **Monthly rebuild:** GitHub Actions refreshes the automation token, reads the config file, rebuilds active configurations without a preview step, writes history back to the config file, saves a rotated refresh token to its secret, and notifies ntfy.
 
 ## Deployment And Runtime
 
@@ -148,8 +169,8 @@ The fixture content must match the local Flask app fixture at `../spotify-playli
 
 ## Operational Concerns
 
-- **Observability:** no backend logs or metrics exist. User-visible errors are held in React state and shown in the UI.
-- **Security:** tokens and configurations are browser-local. The app has no server-side users, no Spotify client secret, and no backend trust boundary. Do not expose `.env` values or browser backup contents in logs/docs.
+- **Observability:** no backend logs or metrics exist. User-visible errors are held in React state and shown in the UI. The monthly rebuild reports through ntfy and the Actions run log.
+- **Security:** without GitHub sync, tokens and configurations are browser-local. The app has no server-side users and no Spotify client secret. Do not expose `.env` values or browser backup contents in logs/docs. The monthly rebuild adds GitHub as a trust boundary: its `build` job installs dependencies without secrets, its `rebuild` job runs the bundled script without installing anything, actions are pinned to commit hashes, credentials are masked, logs avoid playlist names (public repo logs are public), and each GitHub token is scoped to one repo and one permission. See README "Security model".
 - **Persistence:** `localStorage` can be cleared by browser settings or privacy features. Snapshot backups are the only portable copy mechanism.
 - **Concurrency:** the UI allows one active rebuild/preview operation at a time through `activeConfigurationID` state.
 - **Performance:** source playlist reads are paged at Spotify limits. Target playlist writes are batched in groups of 100 URIs.

@@ -5,10 +5,17 @@ const accountsURL = "https://accounts.spotify.com";
 const authStateKey = "spotify-playlist-builder.auth-state";
 const sessionKey = "spotify-playlist-builder.spotify-session";
 
+export type SpotifyLoginPurpose = "session" | "automation";
+
 interface PendingAuthState {
   state: string;
   codeVerifier: string;
+  purpose?: SpotifyLoginPurpose;
 }
+
+export type SpotifyLoginResult =
+  | { type: "session"; session: SpotifySession }
+  | { type: "automation"; refreshToken: string };
 
 interface TokenResponse {
   access_token: string;
@@ -132,13 +139,22 @@ function mapTokenResponse(tokenResponse: TokenResponse, previousSession?: Spotif
   };
 }
 
-export async function beginSpotifyLogin(): Promise<void> {
+export async function refreshSpotifySession(clientID: string, session: SpotifySession): Promise<SpotifySession> {
+  const tokenResponse = await requestToken({
+    client_id: clientID,
+    grant_type: "refresh_token",
+    refresh_token: session.refreshToken
+  });
+  return mapTokenResponse(tokenResponse, session);
+}
+
+export async function beginSpotifyLogin(purpose: SpotifyLoginPurpose = "session"): Promise<void> {
   const state = generateID();
   const codeVerifier = makeCodeVerifier();
   const codeChallenge = await makeCodeChallenge(codeVerifier);
   const clientID = getSpotifyClientID();
   const redirectURI = getRedirectURI();
-  storePendingAuthState({ state, codeVerifier });
+  storePendingAuthState({ state, codeVerifier, purpose });
 
   const scope = [
     "playlist-read-private",
@@ -165,7 +181,7 @@ function clearURLParams(): void {
   window.history.replaceState({}, document.title, nextURL);
 }
 
-export async function completeSpotifyLoginIfPresent(): Promise<SpotifySession | null> {
+export async function completeSpotifyLoginIfPresent(): Promise<SpotifyLoginResult | null> {
   const url = new URL(window.location.href);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
@@ -198,8 +214,14 @@ export async function completeSpotifyLoginIfPresent(): Promise<SpotifySession | 
   });
 
   const session = mapTokenResponse(tokenResponse);
+  if (pendingState.purpose === "automation") {
+    // Separate grant for the scheduled job: never stored in the browser, so the
+    // browser session and the automation never invalidate each other's refresh token.
+    return { type: "automation", refreshToken: session.refreshToken };
+  }
+
   storeSession(session);
-  return session;
+  return { type: "session", session };
 }
 
 export async function ensureValidSession(session: SpotifySession | null): Promise<SpotifySession> {
@@ -211,13 +233,9 @@ export async function ensureValidSession(session: SpotifySession | null): Promis
     return session;
   }
 
-  let tokenResponse: TokenResponse;
+  let refreshedSession: SpotifySession;
   try {
-    tokenResponse = await requestToken({
-      client_id: getSpotifyClientID(),
-      grant_type: "refresh_token",
-      refresh_token: session.refreshToken
-    });
+    refreshedSession = await refreshSpotifySession(getSpotifyClientID(), session);
   } catch (error) {
     if (error instanceof Error && isInvalidGrantError(error)) {
       clearStoredSession();
@@ -225,7 +243,6 @@ export async function ensureValidSession(session: SpotifySession | null): Promis
     }
     throw error;
   }
-  const refreshedSession = mapTokenResponse(tokenResponse, session);
   storeSession(refreshedSession);
   return refreshedSession;
 }
