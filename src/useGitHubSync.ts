@@ -6,6 +6,7 @@ import {
   loadSyncSettings,
   mergeLocalIntoRemote,
   mergeRemoteIntoLocal,
+  shouldKeepLocalConfigurations,
   storeSyncSettings,
   updateRemoteSnapshot
 } from "./lib/configSync";
@@ -86,7 +87,10 @@ export function useGitHubSync(
       setStatus({ type: "syncing" });
       try {
         const remote = await fetchRemoteSnapshot(target);
-        if (remote.sha === null) {
+        if (
+          remote.sha === null ||
+          shouldKeepLocalConfigurations(snapshotRef.current, remote.snapshot)
+        ) {
           await push(target);
           return;
         }

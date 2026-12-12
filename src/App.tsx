@@ -234,7 +234,8 @@ export function App(): ReactElement {
     try {
       const remoteCount = await gitHubSync.inspect(target);
       let keep: "github" | "this-device" = "this-device";
-      if (remoteCount !== null) {
+      // An empty GitHub copy is never offered as a replacement for this device's data.
+      if (remoteCount !== null && remoteCount > 0) {
         const plural = remoteCount === 1 ? "" : "s";
         if (window.confirm(`GitHub already has ${remoteCount} configuration${plural}. Load them on this device?`)) {
           keep = "github";

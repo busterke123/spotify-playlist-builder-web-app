@@ -3,6 +3,7 @@ import {
   fetchRemoteSnapshot,
   mergeLocalIntoRemote,
   parseRepoReference,
+  shouldKeepLocalConfigurations,
   updateRemoteSnapshot
 } from "./configSync";
 import { createSnapshotBackup, mergeRebuildHistory } from "./storage";
@@ -121,5 +122,13 @@ describe("configSync", () => {
     expect(writes.map((write) => write.sha)).toEqual(["sha-1", "sha-2"]);
     expect(written.configurations.map((item) => item.id)).toEqual(["b"]);
     expect(written.rebuildHistoryByConfigurationID.a.map((entry) => entry.id)).toEqual(["job"]);
+  });
+
+  test("an empty GitHub copy never replaces configurations on a device", () => {
+    const local = snapshotOf([configuration("a")]);
+    expect(shouldKeepLocalConfigurations(local, null)).toBe(true);
+    expect(shouldKeepLocalConfigurations(local, snapshotOf([]))).toBe(true);
+    expect(shouldKeepLocalConfigurations(local, snapshotOf([configuration("b")]))).toBe(false);
+    expect(shouldKeepLocalConfigurations(snapshotOf([]), snapshotOf([]))).toBe(false);
   });
 });

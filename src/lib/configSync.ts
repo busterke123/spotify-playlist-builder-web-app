@@ -237,6 +237,17 @@ export function mergeRemoteIntoLocal(
   return mergeLocalIntoRemote(remote, local);
 }
 
+/**
+ * An empty GitHub copy never replaces configurations on a device: when GitHub has
+ * no file or no configurations and this device has some, push instead of pulling.
+ */
+export function shouldKeepLocalConfigurations(
+  local: ConfigurationStoreSnapshot,
+  remote: ConfigurationStoreSnapshot | null
+): boolean {
+  return (remote === null || remote.configurations.length === 0) && local.configurations.length > 0;
+}
+
 export function snapshotsMatch(lhs: ConfigurationStoreSnapshot, rhs: ConfigurationStoreSnapshot): boolean {
   return JSON.stringify(lhs) === JSON.stringify(rhs);
 }

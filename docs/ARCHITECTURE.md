@@ -129,7 +129,7 @@ The service fetches all source tracks before building a preview, then applies a 
 - **Interfaces:** `src/lib/configSync.ts` (GitHub contents API, merge rules) and `src/useGitHubSync.ts` (React hook: pull on open, debounced push after changes).
 - **Key data:** `spotify-playlist-builder.github-sync.v1` (repo, path, fine-grained token, auto-sync flag), `spotify-playlist-builder.github-sync.pending`, the file `sha` for optimistic concurrency.
 
-On open the app pulls: GitHub configurations win. After a change it pushes: this browser's configurations win. Rebuild history is merged by entry id in both directions (`mergeRebuildHistory` in `storage.ts`). Writes send the last-read `sha`; on a 409/422 conflict the write re-reads and retries. A push that never finished is retried on the next open before any pull, so offline edits are not overwritten.
+On open the app pulls: GitHub configurations win, except that an empty GitHub copy never replaces a device's configurations (the device pushes instead). After a change it pushes: this browser's configurations win. Rebuild history is merged by entry id in both directions (`mergeRebuildHistory` in `storage.ts`). Writes send the last-read `sha`; on a 409/422 conflict the write re-reads and retries. A push that never finished is retried on the next open before any pull, so offline edits are not overwritten.
 
 ### Monthly Rebuild
 

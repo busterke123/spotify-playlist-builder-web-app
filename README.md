@@ -147,7 +147,7 @@ A scheduled GitHub Actions workflow rebuilds every active (not archived) configu
 
 The workflow runs in your **private config repo**, not in this public repo. The config file, the secrets and the run logs all stay private:
 
-1. The app saves configurations to `playlist-builder.json` in the config repo (Account → GitHub sync). With automatic saving on, every change is pushed. On open, the app loads the GitHub copy.
+1. The app saves configurations to `playlist-builder.json` in the config repo (Account → GitHub sync). With automatic saving on, every change is pushed. On open, the app loads the GitHub copy, unless that copy is empty and this device has configurations; then it uploads this device's copy instead.
 2. The config repo's workflow is a few lines: a schedule, plus a call to this repo's reusable workflow `.github/workflows/monthly-rebuild.yml` at a pinned commit. A `resolve` job reads that commit from the job's OIDC token. The `build` job checks out this repo at the same commit, runs the tests and bundles `automation/monthly-rebuild.ts`, with no secrets.
 3. The `rebuild` job runs the bundle with plain Node. It reads the config file and writes rebuild history back with the repo's built-in token, so runs show up in the app.
 4. The job uses its own Spotify grant, created with Account → Create automation token. That token is never stored in the browser. If Spotify rotates it, the workflow saves the new one back to the `SPOTIFY_REFRESH_TOKEN` secret.
