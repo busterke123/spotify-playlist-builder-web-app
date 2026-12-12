@@ -203,22 +203,28 @@ export function reportHasFailures(report: ScheduledRebuildReport): boolean {
   return report.outcomes.some((outcome) => outcome.status === "failed");
 }
 
+function playlistCount(count: number): string {
+  return `${count} playlist${count === 1 ? "" : "s"}`;
+}
+
+/** Counts successful playlists; names only the ones that failed, since those need action. */
 export function formatReportNotification(report: ScheduledRebuildReport): NtfyNotification {
   const failed = report.outcomes.filter((outcome) => outcome.status === "failed");
   const done = report.outcomes.filter((outcome) => outcome.status !== "failed");
+  const doneLine = `${playlistCount(done.length)} ${report.dryRun ? "previewed" : "updated"}`;
 
   if (failed.length === 0 && !report.historyError) {
     // ntfy shows the "headphones" tag as 🎧 in front of the title.
     return {
       title: report.dryRun ? "Spotify playlists previewed (dry run)" : "Spotify playlists rebuilt",
-      message: report.outcomes.length === 0 ? "No active configurations found." : done.map((outcome) => outcome.name).join("\n"),
+      message: report.outcomes.length === 0 ? "No active configurations found." : doneLine,
       priority: 3,
       tags: ["headphones"]
     };
   }
 
   const lines = [
-    ...done.map((outcome) => `✓ ${outcome.name}`),
+    ...(done.length > 0 ? [doneLine] : []),
     ...failed.map((outcome) => `✗ ${outcome.name}: ${outcome.errorMessage ?? "failed"}`)
   ];
   if (report.historyError) {

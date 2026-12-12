@@ -184,7 +184,7 @@ Optional variables: `CONFIG_PATH` (default `playlist-builder.json`) and `NTFY_SE
 - Only the small `resolve` job may request an OIDC token. It runs no third-party code, and nothing trusts that token. It only reads which commit the workflow came from.
 - Every credential, including a newly rotated Spotify token, is masked in the logs.
 - The browser token can change files in the config repo but not workflow files: changing `.github/workflows/` needs the separate Workflows permission. The secrets token can overwrite the config repo's Actions secrets but cannot read them or push code. Give both an expiry date.
-- An ntfy topic on `ntfy.sh` is readable by anyone who knows its name, and the notifications include playlist names and error messages. Use a long random name, or a protected topic with `NTFY_ACCESS_TOKEN`.
+- An ntfy topic on `ntfy.sh` is readable by anyone who knows its name, and a notification names a playlist only when its rebuild failed, together with the error (otherwise it just says how many playlists were updated). Use a long random name, or a protected topic with `NTFY_ACCESS_TOKEN`.
 - GitHub Pages serves all of an account's Pages sites from one origin, so they share `localStorage`. Only host your own code there.
 
 ### Maintenance

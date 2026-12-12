@@ -171,7 +171,7 @@ describe("scheduledRebuild", () => {
     });
     expect(success.title).toBe("Spotify playlists rebuilt");
     expect(success.tags).toEqual(["headphones"]);
-    expect(success.message).toBe("Mix A\nMix B");
+    expect(success.message).toBe("2 playlists updated");
     expect(success.priority).toBe(3);
 
     const failure = formatReportNotification({
@@ -183,8 +183,15 @@ describe("scheduledRebuild", () => {
       ]
     });
     expect(failure.title).toBe("Spotify playlist rebuild failed");
-    expect(failure.message).toContain("✗ Mix B: Boom");
+    expect(failure.message).toBe("1 playlist updated\n✗ Mix B: Boom");
     expect(failure.priority).toBe(4);
+
+    const preview = formatReportNotification({
+      dryRun: true,
+      historyError: null,
+      outcomes: [{ configurationID: "a", name: "Mix A", status: "succeeded", trackCount: 50, errorMessage: null }]
+    });
+    expect(preview.message).toBe("1 playlist previewed");
   });
 
   test("publishes to ntfy with the JSON API", async () => {
