@@ -1,0 +1,75 @@
+name: Release rebuild script
+
+# Builds the scheduled rebuild script once per version tag and publishes it as a
+# GitHub release asset with a signed build provenance attestation. The scheduled run
+# in the config repo downloads this file and verifies the attestation instead of
+# installing npm packages on every run.
+#
+#   git tag v1.2.0 && git push origin v1.2.0
+#
+# Then pin the config repo to the tagged commit. Setup: README "Scheduled automation".
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Installs, tests and bundles. No write permissions and no secrets, so a
+    # compromised npm package cannot touch the release or sign anything.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:automation
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scheduled-rebuild
+          path: automation-dist/scheduled-rebuild.mjs
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    # Signs and publishes the bundle. Runs no npm code.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scheduled-rebuild
+          path: ${{ runner.temp }}/release
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/scheduled-rebuild.mjs
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$RUNNER_TEMP/release/scheduled-rebuild.mjs" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+            --notes "Scheduled rebuild script built from $GITHUB_SHA. Pin the config repo to this commit."

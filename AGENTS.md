@@ -15,7 +15,7 @@ Default response style is caveman lite.
 ## Rules
 
 - Keep the app static and browser-only. Do not add a backend service, server-side token store, database, or server-side user account model unless the user explicitly asks for that direction. The approved exceptions are the optional GitHub config repo sync and the reusable scheduled rebuild workflow (`.github/workflows/scheduled-rebuild.yml`, `workflow_call` only) that the private config repo calls; keep the automation Spotify token in its Actions secret only.
-- Keep the scheduled rebuild hardened: `workflow_call` as its only trigger, OIDC only in the `resolve` job, no secrets in the job that runs `npm ci`, app code and actions pinned to commit hashes, credentials masked, no playlist names in run logs.
+- Keep the scheduled rebuild hardened: `workflow_call` as its only trigger, OIDC only in the `resolve` job, no secrets or write permissions in any job that runs `npm ci` (the release `build` job), the scheduled run verifies the release bundle's attestation against the pinned commit before running it, app code and actions pinned to commit hashes, credentials masked, no playlist names in run logs.
 - Keep Spotify OAuth on Authorization Code with PKCE. Do not add a Spotify client secret.
 - Never log, print, commit, or include real OAuth tokens, PKCE state, `.env` values, or browser storage exports in docs or examples.
 - Keep Spotify auth and token refresh in `src/lib/spotifyAuth.ts`.
@@ -50,6 +50,7 @@ Default response style is caveman lite.
 - `.github/workflows/scheduled-rebuild.yml`: reusable scheduled rebuild workflow, called from the private config repo at a pinned commit.
 - `src/lib/__fixtures__/rebuildContractCases.json`: mirrored rebuild contract fixture shared with the local Flask app.
 - `src/lib/*.test.ts`, `src/*.test.tsx`: Vitest coverage for storage, sync, rebuild behavior, contract fixtures, and an App smoke test.
+- `.github/workflows/release.yml`: on a `v*` tag, builds the scheduled rebuild bundle, attests it and publishes it as a release asset.
 - `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow.
 - `vite.config.ts`: Vite and Vitest configuration, including relative static asset base.
 - `package.json`: npm scripts and dependency manifest.
