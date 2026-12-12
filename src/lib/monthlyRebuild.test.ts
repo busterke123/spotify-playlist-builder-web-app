@@ -169,7 +169,9 @@ describe("monthlyRebuild", () => {
         { configurationID: "b", name: "Mix B", status: "succeeded", trackCount: 25, errorMessage: null }
       ]
     });
-    expect(success.title).toBe("2 playlists rebuilt (75 tracks)");
+    expect(success.title).toBe("Spotify playlists rebuilt");
+    expect(success.tags).toEqual(["headphones"]);
+    expect(success.message).toBe("Mix A\nMix B");
     expect(success.priority).toBe(3);
 
     const failure = formatReportNotification({
@@ -180,7 +182,7 @@ describe("monthlyRebuild", () => {
         { configurationID: "b", name: "Mix B", status: "failed", trackCount: 0, errorMessage: "Boom" }
       ]
     });
-    expect(failure.title).toBe("1 of 2 playlist rebuilds failed");
+    expect(failure.title).toBe("Spotify playlist rebuild failed");
     expect(failure.message).toContain("✗ Mix B: Boom");
     expect(failure.priority).toBe(4);
   });
