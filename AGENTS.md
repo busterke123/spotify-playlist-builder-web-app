@@ -14,8 +14,8 @@ Default response style is caveman lite.
 
 ## Rules
 
-- Keep the app static and browser-only. Do not add a backend service, server-side token store, database, or server-side user account model unless the user explicitly asks for that direction. The approved exceptions are the optional GitHub config repo sync and the scheduled monthly rebuild workflow that runs in the private config repo (template: `automation/config-repo-workflow.yml`); keep the automation Spotify token in its Actions secret only.
-- Keep the monthly rebuild hardened: no `pull_request`/`pull_request_target` triggers, no secrets in the job that runs `npm ci`, app code and actions pinned to commit hashes, credentials masked, no playlist names in run logs.
+- Keep the app static and browser-only. Do not add a backend service, server-side token store, database, or server-side user account model unless the user explicitly asks for that direction. The approved exceptions are the optional GitHub config repo sync and the reusable monthly rebuild workflow (`.github/workflows/monthly-rebuild.yml`, `workflow_call` only) that the private config repo calls; keep the automation Spotify token in its Actions secret only.
+- Keep the monthly rebuild hardened: `workflow_call` as its only trigger, OIDC only in the `resolve` job, no secrets in the job that runs `npm ci`, app code and actions pinned to commit hashes, credentials masked, no playlist names in run logs.
 - Keep Spotify OAuth on Authorization Code with PKCE. Do not add a Spotify client secret.
 - Never log, print, commit, or include real OAuth tokens, PKCE state, `.env` values, or browser storage exports in docs or examples.
 - Keep Spotify auth and token refresh in `src/lib/spotifyAuth.ts`.
@@ -44,7 +44,7 @@ Default response style is caveman lite.
 - `src/lib/monthlyRebuild.ts`: environment-free headless rebuild of all active configurations and ntfy reporting.
 - `automation/monthly-rebuild.ts`: Node entry point for the monthly rebuild, bundled to `automation-dist/` (generated, not committed).
 - `tsconfig.automation.json`: type-check config for the Node entry point.
-- `automation/config-repo-workflow.yml`: monthly rebuild workflow template, installed as `.github/workflows/monthly-rebuild.yml` in the private config repo.
+- `.github/workflows/monthly-rebuild.yml`: reusable monthly rebuild workflow, called from the private config repo at a pinned commit.
 - `src/lib/__fixtures__/rebuildContractCases.json`: mirrored rebuild contract fixture shared with the local Flask app.
 - `src/lib/*.test.ts`: Vitest coverage for storage, rebuild behavior, and contract fixtures.
 - `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow.

@@ -61,7 +61,7 @@ An optional private GitHub repo holding the browser snapshot as a backup-format 
 _Avoid_: backend, database; it is a file written through the GitHub contents API.
 
 **Monthly rebuild**:
-The scheduled GitHub Actions job that runs in the config repo (template: `automation/config-repo-workflow.yml`), rebuilds every active configuration and reports to ntfy. It runs without a preview step.
+The scheduled GitHub Actions run in the config repo, which calls this repo's reusable `.github/workflows/monthly-rebuild.yml` at a pinned commit, rebuilds every active configuration and reports to ntfy. It runs without a preview step.
 _Avoid_: cron server, worker.
 
 **Automation token**:
