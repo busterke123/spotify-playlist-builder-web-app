@@ -1,36 +1,72 @@
-# Template for .github/workflows/monthly-rebuild.yml in the PRIVATE config repo
-# (for example playlist-builder-config). It does not run from this repo.
-#
-# Install: copy to the config repo and set APP_COMMIT below to a commit of this
-# app repo. Bump it when the rebuild logic changes. Setup: README "Monthly automation".
+name: Monthly playlist rebuild (reusable)
 
-name: Monthly playlist rebuild
+# Called from the PRIVATE config repo, pinned to a commit of this repo:
+#
+#   uses: busterke123/spotify-playlist-builder-web-app/.github/workflows/monthly-rebuild.yml@<commit>
+#
+# It never runs on its own here: the only trigger is workflow_call. When called, the
+# github context, GITHUB_TOKEN, secrets and logs all belong to the config repo.
+# Setup and the security model: README "Monthly automation".
 
 on:
-  schedule:
-    # 1st of every month at 05:17 UTC (06:17 in Brussels in winter, 07:17 in summer).
-    - cron: "17 5 1 * *"
-  workflow_dispatch:
+  workflow_call:
     inputs:
       dry_run:
-        description: "Dry run: preview only, do not change playlists"
+        description: "Preview only, do not change playlists"
         type: boolean
         default: false
+    secrets:
+      SPOTIFY_CLIENT_ID:
+        required: true
+      SPOTIFY_REFRESH_TOKEN:
+        required: true
+      NTFY_TOPIC:
+        required: false
+      NTFY_ACCESS_TOKEN:
+        required: false
+      SECRETS_WRITE_TOKEN:
+        required: false
 
 permissions: {}
 
-concurrency:
-  group: monthly-rebuild
-  cancel-in-progress: false
-
-env:
-  APP_REPO: busterke123/spotify-playlist-builder-web-app
-  APP_COMMIT: REPLACE_WITH_APP_COMMIT_SHA
-
 jobs:
+  resolve:
+    # Finds the commit this workflow file was loaded from, so the app code is checked out
+    # at exactly the commit the config repo pinned. GitHub has no context value for that;
+    # it is a claim in the job's OIDC token. Only this job may request one, and it runs no
+    # third-party code.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - id: resolve
+        run: |
+          set -euo pipefail
+          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=monthly-rebuild" | jq -r .value)"
+          echo "::add-mask::$token"
+          payload="$(cut -d. -f2 <<<"$token" | tr '_-' '/+')"
+          while [ $(( ${#payload} % 4 )) -ne 0 ]; do payload="$payload="; done
+          claims="$(base64 -d <<<"$payload")"
+          ref="$(jq -r .job_workflow_ref <<<"$claims")"
+          sha="$(jq -r .job_workflow_sha <<<"$claims")"
+          case "$ref" in
+            busterke123/spotify-playlist-builder-web-app/.github/workflows/monthly-rebuild.yml@*) ;;
+            *) echo "::error::Unexpected workflow ref: $ref"; exit 1 ;;
+          esac
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not resolve the workflow commit."; exit 1
+          fi
+          echo "Running app code at $sha ($ref)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   build:
-    # Checks out the pinned app code, installs, tests and bundles. No secrets here,
-    # so a compromised npm package cannot read any token.
+    # Checks out the app code at the pinned commit, installs, tests and bundles.
+    # No secrets here, so a compromised npm package cannot read any token.
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -38,8 +74,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ env.APP_REPO }}
-          ref: ${{ env.APP_COMMIT }}
+          repository: busterke123/spotify-playlist-builder-web-app
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -61,7 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write # read the config file and commit rebuild history
+      contents: write # read the config file and commit rebuild history in the config repo
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -78,7 +114,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_SERVER: ${{ vars.NTFY_SERVER }}
           NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
-          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
           ROTATED_TOKEN_FILE: ${{ runner.temp }}/rotated-refresh-token
           NOTIFIED_MARKER_FILE: ${{ runner.temp }}/notified
         run: node "$RUNNER_TEMP/rebuild/monthly-rebuild.mjs"
@@ -121,8 +157,8 @@ jobs:
             -d "The workflow failed before it could send a report. Tap to open the run." \
             "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" > /dev/null
 
-  report-build-failure:
-    needs: build
+  report-early-failure:
+    needs: [resolve, build]
     if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 5
