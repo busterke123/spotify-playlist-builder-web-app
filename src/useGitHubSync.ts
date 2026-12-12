@@ -191,6 +191,8 @@ export function useGitHubSync(
       if (keep === "github") {
         await pull(target, "github");
       } else {
+        // "Overwrite the GitHub copy": replace its list rather than merging into it.
+        window.localStorage.setItem(pendingPushKey, "replace");
         await push(target);
       }
     },

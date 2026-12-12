@@ -173,4 +173,19 @@ describe("useGitHubSync", () => {
     await waitFor(() => expect(window.localStorage.getItem(pendingKey)).toBeNull());
     expect(ids(result.current.snapshot)).toEqual(["imported"]);
   });
+
+  test("connecting with this device's copy overwrites the GitHub list", async () => {
+    updateRemoteSnapshot.mockImplementation(async (_target, merge) => merge(snapshotOf("remote"), true));
+
+    const { result } = renderSync(snapshotOf("local"));
+    await act(async () =>
+      result.current.sync.connect(
+        { owner: "me", repo: "config", path: "playlist-builder.json", token: "token", autoSync: true },
+        "this-device"
+      )
+    );
+
+    expect(ids(result.current.snapshot)).toEqual(["local"]);
+    expect(window.localStorage.getItem(pendingKey)).toBeNull();
+  });
 });
