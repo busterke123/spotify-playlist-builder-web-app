@@ -298,6 +298,7 @@ export function App(): ReactElement {
         return;
       }
 
+      gitHubSync.replaceOnNextSave();
       setSnapshot(importedSnapshot);
       setEditorState(null);
       setPreviewState(null);

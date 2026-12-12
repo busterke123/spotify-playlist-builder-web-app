@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createSnapshotBackup, parseSnapshotBackup } from "./storage";
+import { createSnapshotBackup, parseSnapshotBackup, saveConfiguration, setArchiveState } from "./storage";
 import type { ConfigurationStoreSnapshot } from "./types";
 
 function makeSnapshot(): ConfigurationStoreSnapshot {
@@ -64,5 +64,33 @@ describe("storage backup", () => {
     expect(() =>
       parseSnapshotBackup('{"version":1,"exportedAt":"2026-03-08T12:00:00.000Z","snapshot":{"configurations":"bad","rebuildHistoryByConfigurationID":{}}}')
     ).toThrow("Backup configurations are invalid.");
+  });
+});
+
+describe("configuration edit timestamps", () => {
+  const draft = {
+    id: "a",
+    name: "A",
+    targetPlaylistName: "Target",
+    targetPlaylistID: "target",
+    sourcePlaylists: [{ id: "s", playlistName: "Source", playlistID: "source" }],
+    targetTrackCount: 10,
+    selectionMode: "random" as const,
+    isArchived: false
+  };
+
+  test("saving and archiving stamp updatedAt, and backups keep it", () => {
+    const saved = saveConfiguration({ configurations: [], rebuildHistoryByConfigurationID: {} }, draft, "2026-12-12T10:00:00Z");
+    expect(saved.configurations[0].updatedAt).toBe("2026-12-12T10:00:00Z");
+
+    const archived = setArchiveState(saved, "a", true, "2026-12-12T11:00:00Z");
+    expect(archived.configurations[0]).toMatchObject({ isArchived: true, updatedAt: "2026-12-12T11:00:00Z" });
+
+    expect(parseSnapshotBackup(createSnapshotBackup(archived)).configurations[0].updatedAt).toBe("2026-12-12T11:00:00Z");
+  });
+
+  test("older files without updatedAt still load", () => {
+    const parsed = parseSnapshotBackup(JSON.stringify({ configurations: [draft], rebuildHistoryByConfigurationID: {} }));
+    expect(parsed.configurations[0].updatedAt).toBeUndefined();
   });
 });

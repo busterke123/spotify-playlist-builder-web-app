@@ -1,8 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
 import {
   fetchRemoteSnapshot,
+  mergeConfigurations,
   mergeLocalIntoRemote,
   parseRepoReference,
+  replaceRemoteConfigurations,
   shouldKeepLocalConfigurations,
   updateRemoteSnapshot
 } from "./configSync";
@@ -64,12 +66,43 @@ describe("configSync", () => {
     expect(merged.a.map((entry) => entry.id)).toEqual(["2", "1"]);
   });
 
-  test("a browser save keeps local configurations and remote history", () => {
+  test("a browser save keeps configurations from both sides and remote history", () => {
     const local = snapshotOf([configuration("local")]);
     const remote = snapshotOf([configuration("remote")], [historyEntry("job", "2026-02-01T00:00:00Z")]);
     const merged = mergeLocalIntoRemote(local, remote);
-    expect(merged.configurations.map((item) => item.id)).toEqual(["local"]);
+    expect(merged.configurations.map((item) => item.id)).toEqual(["local", "remote"]);
     expect(merged.rebuildHistoryByConfigurationID.a.map((entry) => entry.id)).toEqual(["job"]);
+  });
+
+  test("edits to different configurations on two devices both survive", () => {
+    const base = [configuration("techno"), configuration("floaty")];
+    // Phone changes the track count of one configuration...
+    const phone = [{ ...base[0], targetTrackCount: 60, updatedAt: "2026-12-12T10:00:00Z" }, base[1]];
+    // ...while an older laptop session archives the other one.
+    const laptop = [base[0], { ...base[1], isArchived: true, updatedAt: "2026-12-12T10:05:00Z" }];
+
+    const merged = mergeConfigurations(laptop, phone);
+    expect(merged.find((item) => item.id === "techno")?.targetTrackCount).toBe(60);
+    expect(merged.find((item) => item.id === "floaty")?.isArchived).toBe(true);
+  });
+
+  test("the newer edit of the same configuration wins, the preferred side on a tie", () => {
+    const older = { ...configuration("a"), name: "Older", updatedAt: "2026-12-12T10:00:00Z" };
+    const newer = { ...configuration("a"), name: "Newer", updatedAt: "2026-12-12T11:00:00Z" };
+    expect(mergeConfigurations([older], [newer])[0].name).toBe("Newer");
+    expect(mergeConfigurations([newer], [older])[0].name).toBe("Newer");
+    const untimedLocal = { ...configuration("a"), name: "Local" };
+    const untimedRemote = { ...configuration("a"), name: "Remote" };
+    expect(mergeConfigurations([untimedLocal], [untimedRemote])[0].name).toBe("Local");
+    expect(mergeConfigurations([untimedLocal], [newer])[0].name).toBe("Newer");
+  });
+
+  test("a backup import replaces the GitHub list and keeps history", () => {
+    const local = snapshotOf([configuration("imported")]);
+    const remote = snapshotOf([configuration("old")], [historyEntry("job", "2026-02-01T00:00:00Z")]);
+    const replaced = replaceRemoteConfigurations(local, remote);
+    expect(replaced.configurations.map((item) => item.id)).toEqual(["imported"]);
+    expect(replaced.rebuildHistoryByConfigurationID.a.map((entry) => entry.id)).toEqual(["job"]);
   });
 
   test("reads and decodes the config file", async () => {
@@ -120,7 +153,7 @@ describe("configSync", () => {
     );
 
     expect(writes.map((write) => write.sha)).toEqual(["sha-1", "sha-2"]);
-    expect(written.configurations.map((item) => item.id)).toEqual(["b"]);
+    expect(written.configurations.map((item) => item.id)).toEqual(["b", "a"]);
     expect(written.rebuildHistoryByConfigurationID.a.map((entry) => entry.id)).toEqual(["job"]);
   });
 
