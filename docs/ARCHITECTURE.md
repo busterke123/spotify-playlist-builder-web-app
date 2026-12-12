@@ -22,7 +22,7 @@ Optionally, the browser snapshot syncs to a JSON file in a private GitHub config
 - Reading saved local filesystem paths from the browser.
 - Running the Python DJ library parser stack.
 - Full feature parity with the local Flask app.
-- Real-time multi-device sync. GitHub sync is last-writer-wins for configurations; it is not a collaborative store.
+- Real-time multi-device sync. GitHub sync merges configurations by id with the newest edit winning; it is not a collaborative store, and two devices editing the same configuration still keep only the later edit.
 - Storing Spotify tokens anywhere except the browser and, for the automation token only, a GitHub Actions secret.
 
 ## Boundary With Local Flask App
@@ -43,7 +43,7 @@ The user opens the static app, connects Spotify, selects account playlists, save
 flowchart LR
   subgraph Browser["Browser"]
     User["User"]
-    React["React UI\nsrc/App.tsx"]
+    React["React UI\nsrc/App.tsx + components/ + hooks/"]
     Auth["PKCE auth\nspotifyAuth.ts"]
     API["Spotify API client\nspotifyApi.ts"]
     Engine["Rebuild engine\nrebuildEngine.ts"]
@@ -70,7 +70,7 @@ flowchart LR
 ### React Entry And UI
 
 - **Responsibility:** render and operate the single-page playlist console.
-- **Interfaces:** `src/main.tsx`, `src/App.tsx`, and `src/styles.css`.
+- **Interfaces:** `src/main.tsx`, `src/App.tsx` (composition, snapshot, backup), `src/components/` (panels and modals; `ConfigurationEditor` owns its editor state, `GitHubSyncPanel` its connect form), `src/hooks/useSpotifySession.ts` (session and PKCE redirect), `src/hooks/useRebuild.ts` (preview and rebuild flow), and `src/styles.css`.
 - **Key data:** current Spotify session, browser snapshot, account playlist cache, editor state, preview state, rebuild status, and backup import input.
 
 The UI creates private target playlists, edits configurations, archives/restores configurations, prepares rebuild previews, applies previews, records rebuild history, and exports/imports snapshot backups.
@@ -129,7 +129,7 @@ The service fetches all source tracks before building a preview, then applies a 
 - **Interfaces:** `src/lib/configSync.ts` (GitHub contents API, merge rules) and `src/useGitHubSync.ts` (React hook: pull on open, debounced push after changes).
 - **Key data:** `spotify-playlist-builder.github-sync.v1` (repo, path, fine-grained token, auto-sync flag), `spotify-playlist-builder.github-sync.pending`, the file `sha` for optimistic concurrency.
 
-On open the app pulls: GitHub configurations win, except that an empty GitHub copy never replaces a device's configurations (the device pushes instead). After a change it pushes: this browser's configurations win. Rebuild history is merged by entry id in both directions (`mergeRebuildHistory` in `storage.ts`). Writes send the last-read `sha`; on a 409/422 conflict the write re-reads and retries. A push that never finished is retried on the next open before any pull, so offline edits are not overwritten. When a push finishes, edits made while it was in flight are merged on top of what was written and pushed next, instead of being replaced. With automatic saving off, every local change is still flagged as pending; the next open then neither pulls nor pushes and shows the changes as not saved until the user saves or loads the GitHub copy.
+Configurations merge by id: each carries an `updatedAt` stamp set when it is saved, archived or restored, and when both sides have the same configuration the later stamp wins (on a tie, or for older files without stamps, GitHub wins on load and this browser wins on save). Configurations on only one side are kept. On open the app pulls and merges; if this device has anything newer, it pushes that next. An empty GitHub copy never replaces a device's configurations (the device pushes instead). After a change it pushes and merges the same way. Two actions replace instead of merging: "Load from GitHub" (and choosing GitHub's copy when connecting) replaces this device's list, and the first save after a backup import replaces the GitHub list (pending flag value `replace`), so configurations left out of the backup do not come back. Rebuild history is merged by entry id in both directions (`mergeRebuildHistory` in `storage.ts`). Writes send the last-read `sha`; on a 409/422 conflict the write re-reads and retries. A push that never finished is retried on the next open before any pull, so offline edits are not overwritten. When a push finishes, edits made while it was in flight are merged on top of what was written and pushed next, instead of being replaced. With automatic saving off, every local change is still flagged as pending; the next open then neither pulls nor pushes and shows the changes as not saved until the user saves or loads the GitHub copy. Device clocks decide which edit is newer, so a device with a badly wrong clock can win or lose ties it should not.
 
 ### Scheduled Rebuild
 

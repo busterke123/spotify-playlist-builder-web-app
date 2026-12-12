@@ -7,7 +7,9 @@ import {
   mergeLocalIntoRemote,
   mergeRemoteIntoLocal,
   rebaseOnWritten,
+  replaceRemoteConfigurations,
   shouldKeepLocalConfigurations,
+  snapshotsMatch,
   storeSyncSettings,
   updateRemoteSnapshot
 } from "./lib/configSync";
@@ -24,16 +26,22 @@ export type GitHubSyncStatus =
 const pendingPushKey = "spotify-playlist-builder.github-sync.pending";
 const autoSyncDelayMs = 1500;
 
+// "1": a merge push is pending. "replace": the next push replaces the GitHub list of
+// configurations (after a backup import), so configurations left out do not come back.
 function markPendingPush(isPending: boolean): void {
-  if (isPending) {
-    window.localStorage.setItem(pendingPushKey, "1");
-  } else {
+  if (!isPending) {
     window.localStorage.removeItem(pendingPushKey);
+  } else if (!pendingPushReplaces()) {
+    window.localStorage.setItem(pendingPushKey, "1");
   }
 }
 
+function pendingPushReplaces(): boolean {
+  return window.localStorage.getItem(pendingPushKey) === "replace";
+}
+
 function hasPendingPush(): boolean {
-  return window.localStorage.getItem(pendingPushKey) === "1";
+  return window.localStorage.getItem(pendingPushKey) !== null;
 }
 
 function errorText(error: unknown): string {
@@ -68,17 +76,22 @@ export function useGitHubSync(
     async (target: GitHubSyncSettings) => {
       setStatus({ type: "syncing" });
       markPendingPush(true);
+      const replaces = pendingPushReplaces();
       try {
         const written = await updateRemoteSnapshot(
           target,
-          (remote) => mergeLocalIntoRemote(snapshotRef.current, remote),
-          "Update playlist configurations"
+          (remote) =>
+            replaces
+              ? replaceRemoteConfigurations(snapshotRef.current, remote)
+              : mergeLocalIntoRemote(snapshotRef.current, remote),
+          replaces ? "Replace playlist configurations from a backup" : "Update playlist configurations"
         );
         // Edits made while the write was in flight stay; the auto-push effect sends them next.
         lastSyncedJSON.current = JSON.stringify(written);
         const rebased = rebaseOnWritten(snapshotRef.current, written);
-        if (rebased === written) {
-          markPendingPush(false);
+        markPendingPush(false);
+        if (rebased !== written) {
+          markPendingPush(true);
         }
         setSnapshot(rebased);
         setStatus({ type: "synced", at: new Date().toISOString() });
@@ -89,8 +102,12 @@ export function useGitHubSync(
     [setSnapshot]
   );
 
+  /**
+   * "merge": configurations merge by id, so newer edits on this device survive and are
+   * pushed next. "github": the GitHub list replaces this device's list (Load from GitHub).
+   */
   const pull = useCallback(
-    async (target: GitHubSyncSettings) => {
+    async (target: GitHubSyncSettings, mode: "merge" | "github" = "merge") => {
       setStatus({ type: "syncing" });
       try {
         const remote = await fetchRemoteSnapshot(target);
@@ -101,13 +118,20 @@ export function useGitHubSync(
           await push(target);
           return;
         }
-        adopt(mergeRemoteIntoLocal(snapshotRef.current, remote.snapshot));
+        if (mode === "github") {
+          adopt(replaceRemoteConfigurations(remote.snapshot, snapshotRef.current));
+        } else {
+          // Compared against the GitHub copy, so anything newer here is pushed next.
+          lastSyncedJSON.current = JSON.stringify(remote.snapshot);
+          const merged = mergeRemoteIntoLocal(snapshotRef.current, remote.snapshot);
+          setSnapshot(snapshotsMatch(merged, remote.snapshot) ? remote.snapshot : merged);
+        }
         setStatus({ type: "synced", at: new Date().toISOString() });
       } catch (error) {
         setStatus({ type: "error", message: errorText(error) });
       }
     },
-    [adopt, push]
+    [adopt, push, setSnapshot]
   );
 
   // Initial sync on open. A push that never finished (offline, closed tab) goes first,
@@ -165,8 +189,10 @@ export function useGitHubSync(
       storeSyncSettings(target);
       setSettings(target);
       if (keep === "github") {
-        await pull(target);
+        await pull(target, "github");
       } else {
+        // "Overwrite the GitHub copy": replace its list rather than merging into it.
+        window.localStorage.setItem(pendingPushKey, "replace");
         await push(target);
       }
     },
@@ -200,9 +226,27 @@ export function useGitHubSync(
   const reloadFromGitHub = useCallback(async () => {
     if (settings) {
       markPendingPush(false);
-      await pull(settings);
+      await pull(settings, "github");
     }
   }, [settings, pull]);
 
-  return { settings, status, inspect, connect, disconnect, setAutoSync, syncNow, reloadFromGitHub };
+  /** Call before replacing the snapshot with an imported backup. */
+  const replaceOnNextSave = useCallback(() => {
+    if (settings) {
+      window.localStorage.setItem(pendingPushKey, "replace");
+    }
+  }, [settings]);
+
+  return {
+    settings,
+    status,
+    inspect,
+    connect,
+    disconnect,
+    setAutoSync,
+    syncNow,
+    reloadFromGitHub,
+    replaceOnNextSave
+  };
 }
+export type GitHubSync = ReturnType<typeof useGitHubSync>;

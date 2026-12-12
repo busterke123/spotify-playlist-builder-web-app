@@ -215,8 +215,49 @@ export async function updateRemoteSnapshot(
   }
 }
 
-/** Browser save: local configurations win, history from both sides is kept. */
+type Configuration = ConfigurationStoreSnapshot["configurations"][number];
+
+function isNewer(candidate: Configuration, current: Configuration): boolean {
+  return (candidate.updatedAt ?? "") > (current.updatedAt ?? "");
+}
+
+/**
+ * Merges two configuration lists by id. A configuration on both sides keeps the copy
+ * with the later `updatedAt`; on a tie, or when neither has one, `preferred` wins.
+ * Configurations on only one side are kept. Order follows `preferred`, then `other`.
+ */
+export function mergeConfigurations(
+  preferred: Configuration[],
+  other: Configuration[]
+): Configuration[] {
+  const otherByID = new Map(other.map((configuration) => [configuration.id, configuration]));
+  const preferredIDs = new Set(preferred.map((configuration) => configuration.id));
+  const merged = preferred.map((configuration) => {
+    const otherCopy = otherByID.get(configuration.id);
+    return otherCopy && isNewer(otherCopy, configuration) ? otherCopy : configuration;
+  });
+  return [...merged, ...other.filter((configuration) => !preferredIDs.has(configuration.id))];
+}
+
+/** Browser save: merges configurations by id (newest edit wins, local on a tie) and history by entry id. */
 export function mergeLocalIntoRemote(
+  local: ConfigurationStoreSnapshot,
+  remote: ConfigurationStoreSnapshot
+): ConfigurationStoreSnapshot {
+  return {
+    configurations: mergeConfigurations(local.configurations, remote.configurations),
+    rebuildHistoryByConfigurationID: mergeRebuildHistory(
+      local.rebuildHistoryByConfigurationID,
+      remote.rebuildHistoryByConfigurationID
+    )
+  };
+}
+
+/**
+ * Browser save after a backup import: this browser's configurations replace the
+ * GitHub list outright, so configurations left out of the backup do not come back.
+ */
+export function replaceRemoteConfigurations(
   local: ConfigurationStoreSnapshot,
   remote: ConfigurationStoreSnapshot
 ): ConfigurationStoreSnapshot {
@@ -229,7 +270,7 @@ export function mergeLocalIntoRemote(
   };
 }
 
-/** Browser load: remote configurations win, history from both sides is kept. */
+/** Browser load: merges configurations by id (newest edit wins, GitHub on a tie) and history by entry id. */
 export function mergeRemoteIntoLocal(
   local: ConfigurationStoreSnapshot,
   remote: ConfigurationStoreSnapshot
