@@ -1,0 +1,27 @@
+# Monthly update PRs for npm packages and the actions pinned in .github/workflows.
+# Minor and patch updates come grouped in one PR per ecosystem; major updates come one by one.
+# The cooldown skips versions released less than a week ago, so a bad release can be pulled first.
+#
+# Merging an npm update changes package-lock.json, which publishes a new patch release of the
+# scheduled rebuild script (release.yml). The config repo's Dependabot then proposes it there.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
