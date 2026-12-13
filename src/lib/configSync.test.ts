@@ -3,12 +3,13 @@ import {
   fetchRemoteSnapshot,
   mergeConfigurations,
   mergeLocalIntoRemote,
+  mergeRemoteIntoLocal,
   parseRepoReference,
   replaceRemoteConfigurations,
   shouldKeepLocalConfigurations,
   updateRemoteSnapshot
 } from "./configSync";
-import { createSnapshotBackup, mergeRebuildHistory } from "./storage";
+import { createSnapshotBackup, deleteConfiguration, mergeRebuildHistory } from "./storage";
 import type { ConfigurationStoreSnapshot, PlaylistConfigurationDraft, RebuildHistoryEntry } from "./types";
 
 const target = { owner: "me", repo: "config", path: "playlist-builder.json", token: "token" };
@@ -95,6 +96,28 @@ describe("configSync", () => {
     const untimedRemote = { ...configuration("a"), name: "Remote" };
     expect(mergeConfigurations([untimedLocal], [untimedRemote])[0].name).toBe("Local");
     expect(mergeConfigurations([untimedLocal], [newer])[0].name).toBe("Newer");
+  });
+
+  test("a configuration deleted on one device stays deleted after merging both ways", () => {
+    const remote = snapshotOf([configuration("keep"), configuration("gone")], [historyEntry("job", "2026-02-01T00:00:00Z")]);
+    const local = deleteConfiguration(remote, "a", "2026-12-12T10:00:00Z");
+    const phone = deleteConfiguration(snapshotOf([configuration("keep"), configuration("gone")]), "gone", "2026-12-12T09:00:00Z");
+
+    const pushed = mergeLocalIntoRemote(phone, remote);
+    expect(pushed.configurations.map((item) => item.id)).toEqual(["keep"]);
+    expect(pushed.deletedConfigurationIDs).toEqual({ gone: "2026-12-12T09:00:00Z" });
+
+    // Another device still has "gone" locally: loading GitHub's copy removes it there too.
+    const otherDevice = snapshotOf([configuration("keep"), configuration("gone")]);
+    const loaded = mergeRemoteIntoLocal(otherDevice, pushed);
+    expect(loaded.configurations.map((item) => item.id)).toEqual(["keep"]);
+    expect(mergeLocalIntoRemote(otherDevice, pushed).configurations.map((item) => item.id)).toEqual(["keep"]);
+
+    // Deletions from both sides combine, and the history of a deleted configuration goes.
+    const combined = mergeLocalIntoRemote(local, pushed);
+    expect(Object.keys(combined.deletedConfigurationIDs ?? {})).toEqual(["a", "gone"]);
+    expect(combined.rebuildHistoryByConfigurationID.a).toBeUndefined();
+    expect(replaceRemoteConfigurations(otherDevice, pushed).configurations.map((item) => item.id)).toEqual(["keep"]);
   });
 
   test("a backup import replaces the GitHub list and keeps history", () => {

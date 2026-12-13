@@ -4,19 +4,43 @@ import { historySummary } from "../lib/history";
 import type {
   ConfigurationRebuildState,
   ConfigurationStoreSnapshot,
-  PlaylistConfigurationDraft
+  PlaylistConfigurationDraft,
+  RebuildHistoryEntry
 } from "../lib/types";
+import { formatDateTime } from "../lib/utils";
+import { EditIcon, HistoryIcon } from "./icons";
 
-function renderRebuildState(state: ConfigurationRebuildState): string | null {
+interface CardStatus {
+  text: string;
+  detail: string | null;
+  tone: "busy" | "error" | "plain";
+}
+
+function cardStatus(state: ConfigurationRebuildState, latestEntry: RebuildHistoryEntry | undefined): CardStatus | null {
+  if (state.type === "preparing-preview" || state.type === "rebuilding") {
+    return { text: state.step, detail: null, tone: "busy" };
+  }
+  if (state.type === "failed") {
+    return { text: state.message, detail: null, tone: "error" };
+  }
+  if (!latestEntry) {
+    return null;
+  }
+  return {
+    text: historySummary(latestEntry),
+    detail: `${latestEntry.status === "failed" ? "Failed" : "Last rebuild"} ${formatDateTime(latestEntry.finishedAt)}`,
+    tone: latestEntry.status === "failed" ? "error" : "plain"
+  };
+}
+
+function rebuildButtonLabel(state: ConfigurationRebuildState): string {
   switch (state.type) {
-    case "idle":
-      return null;
     case "preparing-preview":
+      return "Preparing…";
     case "rebuilding":
-      return state.step;
-    case "succeeded":
-    case "failed":
-      return state.message;
+      return "Rebuilding…";
+    default:
+      return "Rebuild";
   }
 }
 
@@ -46,7 +70,7 @@ export function ConfigurationsPanel({
     <section className="panel">
       <div className="panel__header">
         <h2>Configurations</h2>
-        <button className="button button--ghost" onClick={onNew}>
+        <button className="button button--secondary" onClick={onNew}>
           New
         </button>
       </div>
@@ -55,22 +79,22 @@ export function ConfigurationsPanel({
           Create a saved setup with one target playlist and one or more source playlists.
         </div>
       ) : (
-        <div className="configuration-grid">
+        <ul className="configuration-grid">
           {configurations.map((configuration) => {
             const rebuildState = rebuildStatesByConfigurationID[configuration.id] ?? { type: "idle" as const };
-            const latestHistoryEntry = historyByConfigurationID[configuration.id]?.[0];
-            const statusMessage = renderRebuildState(rebuildState) ?? (latestHistoryEntry ? historySummary(latestHistoryEntry) : null);
+            const status = cardStatus(rebuildState, historyByConfigurationID[configuration.id]?.[0]);
+            const isBusy = activeConfigurationID === configuration.id;
             return (
-              <article className="configuration-card" key={configuration.id}>
+              <li className="configuration-card" key={configuration.id}>
                 <div className="configuration-card__top">
-                  <div>
-                    <h3>{configuration.name}</h3>
-                    <p>Target: {configuration.targetPlaylistName}</p>
-                  </div>
+                  <h3>{configuration.name}</h3>
+                  <p>
+                    {configuration.targetTrackCount} tracks into <strong>{configuration.targetPlaylistName}</strong>
+                  </p>
                 </div>
                 <p className="configuration-summary">
-                  <span>{configuration.targetTrackCount} tracks</span>
-                  <span>{selectionModeLabels[configuration.selectionMode]}</span>
+                  {selectionModeLabels[configuration.selectionMode]} from {configuration.sourcePlaylists.length}{" "}
+                  {configuration.sourcePlaylists.length === 1 ? "source" : "sources"}
                 </p>
                 <ul className="configuration-source-list">
                   {configuration.sourcePlaylists.map((sourcePlaylist) => (
@@ -82,40 +106,40 @@ export function ConfigurationsPanel({
                     </li>
                   ))}
                 </ul>
-                {statusMessage ? <p className="status-text">{statusMessage}</p> : null}
+                {status ? (
+                  <div className={`status-text status-text--${status.tone}`} role="status">
+                    {status.tone === "busy" ? <span className="spinner spinner--dark" aria-hidden="true" /> : null}
+                    <span>
+                      {status.text}
+                      {status.detail ? <span className="status-text__detail">{status.detail}</span> : null}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="card-actions">
                   <button
                     className="button button--primary"
                     onClick={() => onRebuild(configuration)}
-                    disabled={activeConfigurationID !== null && activeConfigurationID !== configuration.id}
+                    disabled={activeConfigurationID !== null}
                   >
-                    Rebuild
+                    {isBusy ? <span className="spinner" aria-hidden="true" /> : null}
+                    {rebuildButtonLabel(rebuildState)}
+                  </button>
+                  <button className="button button--ghost button--with-icon" onClick={() => onEdit(configuration)}>
+                    <EditIcon />
+                    Edit
                   </button>
                   <button
-                    className="button button--secondary icon-button"
-                    onClick={() => onEdit(configuration)}
-                    aria-label="Edit configuration"
-                    title="Edit configuration"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25Zm2.92 2.33H5v-.92l9.06-9.06.92.92L5.92 19.58ZM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.13 1.13 3.75 3.75 1.13-1.13Z" />
-                    </svg>
-                  </button>
-                  <button
-                    className="button button--ghost icon-button"
+                    className="button button--ghost button--with-icon"
                     onClick={() => onShowHistory(configuration.id)}
-                    aria-label="Show rebuild history"
-                    title="Show rebuild history"
                   >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M13 3a9 9 0 1 0 8.95 10h-2.02A7 7 0 1 1 13 5c1.93 0 3.68.78 4.95 2.05L15 10h7V3l-2.63 2.63A8.96 8.96 0 0 0 13 3Zm-1 5v5.41l3.29 3.29 1.42-1.41L14 12.59V8h-2Z" />
-                    </svg>
+                    <HistoryIcon />
+                    History
                   </button>
                 </div>
-              </article>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
     </section>
   );

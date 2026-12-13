@@ -5,14 +5,16 @@ import { ArchivedPanel } from "./components/ArchivedPanel";
 import { AutomationTokenModal } from "./components/AutomationTokenModal";
 import { ConfigurationEditor } from "./components/ConfigurationEditor";
 import { ConfigurationsPanel } from "./components/ConfigurationsPanel";
+import { SettingsIcon } from "./components/icons";
 import { RebuildHistoryModal } from "./components/RebuildHistoryModal";
 import { RebuildPreviewModal } from "./components/RebuildPreviewModal";
 import { useRebuild } from "./hooks/useRebuild";
 import { useSpotifySession } from "./hooks/useSpotifySession";
 import { createPlaylist, fetchCurrentUserPlaylists } from "./lib/spotifyApi";
-import { beginSpotifyLogin, getRedirectURI, getSpotifyClientID } from "./lib/spotifyAuth";
+import { beginSpotifyLogin, getRedirectURI, getSpotifyClientID, hasSpotifyClientID } from "./lib/spotifyAuth";
 import {
   createSnapshotBackup,
+  deleteConfiguration,
   loadSnapshot,
   parseSnapshotBackup,
   persistSnapshot,
@@ -36,9 +38,15 @@ function byArchiveState(
   return configurations.filter((configuration) => configuration.isArchived === isArchived);
 }
 
+const unreadableSnapshotMessage =
+  "Saved configurations on this device could not be read, so the app started empty. A copy of the unreadable data is kept in this browser. Import a backup or load from GitHub to restore.";
+
 export function App(): ReactElement {
-  const [snapshot, setSnapshot] = useState<ConfigurationStoreSnapshot>(() => loadSnapshot());
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [initialLoad] = useState(() => loadSnapshot());
+  const [snapshot, setSnapshot] = useState<ConfigurationStoreSnapshot>(initialLoad.snapshot);
+  const [errorMessage, setErrorMessage] = useState<string | null>(() =>
+    initialLoad.wasUnreadable ? unreadableSnapshotMessage : null
+  );
   const [isWorking, setIsWorking] = useState(false);
   const [playlistCache, setPlaylistCache] = useState<PlaylistSummary[]>([]);
   const [editorTarget, setEditorTarget] = useState<EditorTarget>(null);
@@ -168,59 +176,66 @@ export function App(): ReactElement {
     setEditorTarget(null);
   };
 
+  const archiveConfiguration = (configurationID: string) => {
+    setSnapshot((currentSnapshot) => setArchiveState(currentSnapshot, configurationID, true));
+    setEditorTarget(null);
+  };
+
+  const handleDeleteConfiguration = (configuration: PlaylistConfigurationDraft) => {
+    if (!window.confirm(`Delete "${configuration.name}" and its rebuild history? This cannot be undone.`)) {
+      return;
+    }
+    setSnapshot((currentSnapshot) => deleteConfiguration(currentSnapshot, configuration.id));
+  };
+
+  const historyConfiguration = historyConfigurationID
+    ? snapshot.configurations.find((configuration) => configuration.id === historyConfigurationID)
+    : undefined;
+
   return (
     <div className="app-shell">
       <header className="hero">
-        <div className="hero-inner">
-          <div className="hero-kicker">Browser playlist console</div>
-          <div className="hero__title-row">
-            <h1>Spotify Playlist Builder</h1>
-            {session ? (
-              <button
-                className="button button--ghost icon-button hero__icon-button"
-                onClick={() => setShowsAccountPanel(true)}
-                aria-label="Open Spotify account"
-                title="Spotify account"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.27 7.27 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.89 2h-3.78a.5.5 0 0 0-.49.42l-.36 2.54c-.58.23-1.13.54-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.72 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.62-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.4 1.05.71 1.63.94l.36 2.54a.5.5 0 0 0 .49.42h3.78a.5.5 0 0 0 .49-.42l.36-2.54c.58-.23 1.13-.54 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z" />
-                </svg>
-              </button>
-            ) : null}
+        <div className="hero__title-row">
+          <div>
+            <div className="hero-kicker">Spotify</div>
+            <h1>Playlist Builder</h1>
           </div>
-          <p className="hero__text">Rebuild Spotify targets from saved browser configurations.</p>
-        </div>
-        <div className="status-console" aria-label="Runtime status">
-          <div className="status-cell">
-            <span>Spotify</span>
-            <strong>{isResolvingSession ? "Checking" : session ? "Connected" : "Needs auth"}</strong>
-          </div>
-          <div className="status-cell">
-            <span>Configs</span>
-            <strong>{activeConfigurations.length} active</strong>
-          </div>
-          <div className="status-cell">
-            <span>Archive</span>
-            <strong>{archivedConfigurations.length} stored</strong>
-          </div>
-        </div>
-        {!session ? (
-          <div className="hero-auth">
-            <button className="button button--primary" onClick={() => void handleConnectSpotify()} disabled={isWorking}>
-              Connect Spotify
+          {session ? (
+            <button
+              className="button button--ghost icon-button hero__icon-button"
+              onClick={() => setShowsAccountPanel(true)}
+              aria-label="Open settings"
+              title="Settings"
+            >
+              <SettingsIcon />
             </button>
-          </div>
-        ) : null}
-      </header>
-
-      {errorMessage ? (
-        <div className="notice notice--error">
-          <span>{errorMessage}</span>
-          <button className="notice__dismiss" onClick={() => setErrorMessage(null)}>
-            Dismiss
-          </button>
+          ) : null}
         </div>
-      ) : null}
+        {session ? (
+          <p className="status-line" aria-label="Status">
+            <span>Spotify connected</span>
+            <span>{activeConfigurations.length} active</span>
+            <span>{archivedConfigurations.length} archived</span>
+          </p>
+        ) : (
+          <>
+            <p className="hero__text">
+              Refill Spotify playlists from your other playlists, at random or by percentage, whenever you like.
+            </p>
+            {!isResolvingSession ? (
+              <div className="hero-auth">
+                <button
+                  className="button button--primary"
+                  onClick={() => void handleConnectSpotify()}
+                  disabled={isWorking}
+                >
+                  Connect Spotify
+                </button>
+              </div>
+            ) : null}
+          </>
+        )}
+      </header>
 
       {isResolvingSession ? (
         <section className="empty-state">
@@ -228,11 +243,18 @@ export function App(): ReactElement {
         </section>
       ) : !session ? (
         <section className="empty-state">
-          <h2>Spotify login required</h2>
-          <p>
-            Set <code>VITE_SPOTIFY_CLIENT_ID</code>, register <code>{getRedirectURI()}</code> in the
-            Spotify app dashboard, then connect.
-          </p>
+          <h2>Connect Spotify to start</h2>
+          {hasSpotifyClientID() ? (
+            <p>
+              The app reads your playlists and replaces the ones you choose as targets. Your configurations stay in
+              this browser.
+            </p>
+          ) : (
+            <p>
+              Setup needed: set <code>VITE_SPOTIFY_CLIENT_ID</code>, register <code>{getRedirectURI()}</code> in the
+              Spotify app dashboard, then connect.
+            </p>
+          )}
         </section>
       ) : (
         <main className="workspace">
@@ -252,6 +274,7 @@ export function App(): ReactElement {
             onRestore={(configurationID) =>
               setSnapshot((currentSnapshot) => setArchiveState(currentSnapshot, configurationID, false))
             }
+            onDelete={handleDeleteConfiguration}
           />
         </main>
       )}
@@ -287,6 +310,7 @@ export function App(): ReactElement {
           onLoadPlaylists={loadPlaylists}
           onCreatePlaylist={createTargetPlaylist}
           onSave={saveDraft}
+          onArchive={archiveConfiguration}
           onClose={() => setEditorTarget(null)}
           onError={setErrorMessage}
         />
@@ -302,9 +326,19 @@ export function App(): ReactElement {
 
       {historyConfigurationID ? (
         <RebuildHistoryModal
+          configurationName={historyConfiguration?.name ?? ""}
           entries={snapshot.rebuildHistoryByConfigurationID[historyConfigurationID] ?? []}
           onClose={() => setHistoryConfigurationID(null)}
         />
+      ) : null}
+
+      {errorMessage ? (
+        <div className="toast" role="alert">
+          <span>{errorMessage}</span>
+          <button className="toast__dismiss" onClick={() => setErrorMessage(null)}>
+            Dismiss
+          </button>
+        </div>
       ) : null}
     </div>
   );

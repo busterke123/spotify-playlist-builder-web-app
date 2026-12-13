@@ -4,9 +4,10 @@ import type { PlaylistConfigurationDraft } from "../lib/types";
 interface ArchivedPanelProps {
   configurations: PlaylistConfigurationDraft[];
   onRestore: (configurationID: string) => void;
+  onDelete: (configuration: PlaylistConfigurationDraft) => void;
 }
 
-export function ArchivedPanel({ configurations, onRestore }: ArchivedPanelProps): ReactElement {
+export function ArchivedPanel({ configurations, onRestore, onDelete }: ArchivedPanelProps): ReactElement {
   return (
     <section className="panel">
       <div className="panel__header">
@@ -15,22 +16,24 @@ export function ArchivedPanel({ configurations, onRestore }: ArchivedPanelProps)
       {configurations.length === 0 ? (
         <div className="panel__empty">Archived configurations will show up here.</div>
       ) : (
-        <div className="archived-list">
+        <ul className="archived-list">
           {configurations.map((configuration) => (
-            <article className="archived-row" key={configuration.id}>
+            <li className="archived-row" key={configuration.id}>
               <div>
                 <h3>{configuration.name}</h3>
                 <p>{configuration.targetPlaylistName}</p>
               </div>
-              <button
-                className="button button--secondary"
-                onClick={() => onRestore(configuration.id)}
-              >
-                Restore
-              </button>
-            </article>
+              <div className="card-actions">
+                <button className="button button--secondary" onClick={() => onRestore(configuration.id)}>
+                  Restore
+                </button>
+                <button className="button button--ghost button--danger" onClick={() => onDelete(configuration)}>
+                  Delete
+                </button>
+              </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </section>
   );

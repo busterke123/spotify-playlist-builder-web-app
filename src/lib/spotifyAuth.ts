@@ -32,6 +32,16 @@ export function getSpotifyClientID(): string {
   return clientID;
 }
 
+/** Whether this build has a Spotify client ID, without throwing. */
+export function hasSpotifyClientID(): boolean {
+  try {
+    getSpotifyClientID();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getRedirectURI(): string {
   return window.location.origin + window.location.pathname;
 }
