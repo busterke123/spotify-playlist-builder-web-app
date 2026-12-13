@@ -107,6 +107,51 @@ export function sessionIsExpiring(session: SpotifySession): boolean {
   return sessionExpiryTime(session) - Date.now() < 60_000;
 }
 
+/**
+ * Spotify stops accepting a refresh token this many months after the sign-in that created it
+ * (enforced since July 2026). Refreshing does not extend it, and the token carries no date.
+ */
+export const refreshTokenLifetimeMonths = 6;
+
+export interface RefreshTokenExpiry {
+  /** The date Spotify stops accepting the token, as YYYY-MM-DD. */
+  expiresOn: string;
+  /** Whole days from `now` until then; 0 or less once it has passed. */
+  daysLeft: number;
+}
+
+const dayMs = 86_400_000;
+
+/** Today's date in the browser's time zone, as YYYY-MM-DD. */
+export function localDateString(date: Date = new Date()): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** When a refresh token created on `createdOn` (YYYY-MM-DD) stops working, or null for an invalid date. */
+export function refreshTokenExpiry(createdOn: string, now: Date = new Date()): RefreshTokenExpiry | null {
+  const value = createdOn.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const created = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(created.getTime()) || created.toISOString().slice(0, 10) !== value) {
+    return null;
+  }
+
+  // Same day of the month six months later, or that month's last day (Aug 31 → Feb 28).
+  const year = created.getUTCFullYear();
+  const month = created.getUTCMonth() + refreshTokenLifetimeMonths;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const expires = new Date(Date.UTC(year, month, Math.min(created.getUTCDate(), lastDay)));
+
+  return {
+    expiresOn: expires.toISOString().slice(0, 10),
+    daysLeft: Math.ceil((expires.getTime() - now.getTime()) / dayMs)
+  };
+}
+
 async function requestToken(formValues: Record<string, string>): Promise<TokenResponse> {
   const body = new URLSearchParams(formValues);
   const response = await fetch(`${accountsURL}/api/token`, {

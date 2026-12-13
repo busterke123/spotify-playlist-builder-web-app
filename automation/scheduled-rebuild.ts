@@ -10,6 +10,8 @@ import {
   sendNtfyNotification
 } from "../src/lib/scheduledRebuild";
 import type { NtfyNotification } from "../src/lib/scheduledRebuild";
+import { refreshTokenExpiry } from "../src/lib/spotifyAuth";
+import type { RefreshTokenExpiry } from "../src/lib/spotifyAuth";
 
 function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -53,6 +55,24 @@ async function notify(notification: NtfyNotification): Promise<void> {
   }
 }
 
+/** Reads AUTOMATION_TOKEN_CREATED, the date the automation token was created, to warn before it stops working. */
+function automationTokenExpiry(): RefreshTokenExpiry | null {
+  const createdOn = process.env.AUTOMATION_TOKEN_CREATED?.trim();
+  if (!createdOn) {
+    console.log(
+      "::notice::Set the AUTOMATION_TOKEN_CREATED variable to the date you created the automation token (like 2026-12-12) to be warned before Spotify stops accepting it."
+    );
+    return null;
+  }
+  const expiry = refreshTokenExpiry(createdOn);
+  if (!expiry) {
+    console.log("::warning::AUTOMATION_TOKEN_CREATED must be a date like 2026-12-12.");
+    return null;
+  }
+  console.log(`Spotify accepts the automation token until ${expiry.expiresOn} (${expiry.daysLeft} days left).`);
+  return expiry;
+}
+
 async function main(): Promise<number> {
   // Mask every credential before anything can print.
   for (const name of ["SPOTIFY_REFRESH_TOKEN", "CONFIG_REPO_TOKEN", "NTFY_TOPIC", "NTFY_ACCESS_TOKEN"]) {
@@ -65,6 +85,7 @@ async function main(): Promise<number> {
   }
   const rotatedTokenFile = process.env.ROTATED_TOKEN_FILE;
   const dryRun = process.env.DRY_RUN === "true";
+  const tokenExpiry = automationTokenExpiry();
 
   const report = await runScheduledRebuild({
     configTarget: {
@@ -87,7 +108,7 @@ async function main(): Promise<number> {
     log: (message) => console.log(message)
   });
 
-  await notify(formatReportNotification(report));
+  await notify(formatReportNotification(report, tokenExpiry));
   return reportHasFailures(report) || report.historyError ? 1 : 0;
 }
 

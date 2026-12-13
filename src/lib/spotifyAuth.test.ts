@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { completeSpotifyLoginIfPresent, ensureValidSession, storeSession } from "./spotifyAuth";
+import { completeSpotifyLoginIfPresent, ensureValidSession, refreshTokenExpiry, storeSession } from "./spotifyAuth";
 import type { SpotifySession } from "./types";
 
 function makeSession(): SpotifySession {
@@ -81,5 +81,14 @@ describe("spotifyAuth", () => {
     expect(result).toEqual({ type: "automation", refreshToken: "automation-refresh" });
     expect(window.localStorage.getItem("spotify-playlist-builder.spotify-session")).toBeNull();
     expect(window.location.search).toBe("");
+  });
+
+  test("works out when a refresh token stops working, six months after it was created", () => {
+    const now = new Date("2026-12-13T09:00:00Z");
+    expect(refreshTokenExpiry("2026-12-12", now)).toEqual({ expiresOn: "2027-06-12", daysLeft: 181 });
+    expect(refreshTokenExpiry("2026-08-31", now)?.expiresOn).toBe("2027-02-28");
+    expect(refreshTokenExpiry("2026-06-01", now)).toEqual({ expiresOn: "2026-12-01", daysLeft: -12 });
+    expect(refreshTokenExpiry("2026-02-31", now)).toBeNull();
+    expect(refreshTokenExpiry("12/12/2026", now)).toBeNull();
   });
 });

@@ -93,6 +93,9 @@ describe("scheduledRebuild", () => {
       ["ok", "succeeded", 2],
       ["broken", "failed", 0]
     ]);
+    // Explains the likely cause without naming the playlist, since this message is logged.
+    expect(report.outcomes[1].errorMessage).toContain("source playlist 1 (404)");
+    expect(report.outcomes[1].errorMessage).not.toContain("Source");
     expect(playlistWrites).toHaveLength(1);
     expect(JSON.parse(playlistWrites[0]).uris).toHaveLength(2);
     expect(writtenFile).not.toBeNull();
@@ -193,6 +196,30 @@ describe("scheduledRebuild", () => {
     });
     expect(preview.title).toBe("Spotify playlist builder");
     expect(preview.message).toBe("1 playlist previewed (dry run)");
+  });
+
+  test("reminds to renew the automation token in its last two weeks", () => {
+    const report = {
+      dryRun: false,
+      historyError: null,
+      outcomes: [{ configurationID: "a", name: "Mix A", status: "succeeded" as const, trackCount: 50, errorMessage: null }]
+    };
+
+    const early = formatReportNotification(report, { expiresOn: "2027-06-12", daysLeft: 15 });
+    expect(early.title).toBe("Spotify playlist builder");
+    expect(early.message).toBe("1 playlist updated");
+
+    const soon = formatReportNotification(report, { expiresOn: "2027-06-12", daysLeft: 6 });
+    expect(soon.title).toBe("Spotify playlist builder: renew the automation token");
+    expect(soon.message).toContain("1 playlist updated\nSpotify stops accepting the automation token in 6 days (2027-06-12).");
+    expect(soon.priority).toBe(4);
+
+    const failed = formatReportNotification(
+      { ...report, outcomes: [{ ...report.outcomes[0], status: "failed", trackCount: 0, errorMessage: "Boom" }] },
+      { expiresOn: "2027-06-12", daysLeft: 1 }
+    );
+    expect(failed.title).toBe("Spotify playlist rebuild failed");
+    expect(failed.message).toContain("✗ Mix A: Boom\nSpotify stops accepting the automation token in 1 day");
   });
 
   test("publishes to ntfy with the JSON API", async () => {

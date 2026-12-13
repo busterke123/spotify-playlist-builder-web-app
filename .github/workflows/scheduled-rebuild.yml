@@ -72,6 +72,23 @@ jobs:
     permissions:
       contents: write # read the config file and commit rebuild history in the config repo
     steps:
+      - name: Check the secrets token
+        id: check-secrets-token
+        # Spotify can issue a new refresh token on any run, and only this token can save it.
+        # If it is rejected (expired, or lost its permission), stop before touching Spotify.
+        env:
+          GH_TOKEN: ${{ secrets.SECRETS_WRITE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::SECRETS_WRITE_TOKEN is not set. If Spotify issues a new automation token, it cannot be saved and the next run fails."
+            exit 0
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/secrets/public-key" --silent; then
+            echo "::error::SECRETS_WRITE_TOKEN was rejected: it may have expired or lost the Secrets permission. Nothing was changed. Renew it, update the secret and run the workflow again."
+            exit 1
+          fi
+          echo "SECRETS_WRITE_TOKEN can update the repo's Actions secrets."
+
       - name: Download and verify the release build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,11 +125,13 @@ jobs:
           NTFY_SERVER: ${{ vars.NTFY_SERVER }}
           NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          AUTOMATION_TOKEN_CREATED: ${{ vars.AUTOMATION_TOKEN_CREATED }}
           ROTATED_TOKEN_FILE: ${{ runner.temp }}/rotated-refresh-token
           NOTIFIED_MARKER_FILE: ${{ runner.temp }}/notified
         run: node "$RUNNER_TEMP/rebuild/scheduled-rebuild.mjs"
 
       - name: Save rotated Spotify refresh token
+        id: save-token
         # Always runs: if Spotify issued a new token, losing it would break the next run.
         if: always()
         env:
@@ -120,7 +139,7 @@ jobs:
           TOKEN_FILE: ${{ runner.temp }}/rotated-refresh-token
         run: |
           if [ ! -s "$TOKEN_FILE" ]; then
-            echo "Spotify kept the same refresh token."
+            echo "No new Spotify refresh token to save."
             exit 0
           fi
           if [ -z "$GH_TOKEN" ]; then
@@ -132,7 +151,7 @@ jobs:
           rm -f "$TOKEN_FILE"
           echo "Saved the new Spotify refresh token to the repo secret."
 
-      - name: Report an unexpected failure
+      - name: Report a failure the script did not report
         if: failure()
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
@@ -140,14 +159,28 @@ jobs:
           NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
           MARKER: ${{ runner.temp }}/notified
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CHECK_OUTCOME: ${{ steps.check-secrets-token.outcome }}
+          SAVE_OUTCOME: ${{ steps.save-token.outcome }}
         run: |
-          if [ -f "$MARKER" ] || [ -z "$NTFY_TOPIC" ]; then exit 0; fi
+          if [ -z "$NTFY_TOPIC" ]; then exit 0; fi
+          title="Scheduled playlist rebuild failed"
+          if [ "$SAVE_OUTCOME" = "failure" ]; then
+            # Sent even after the script's own report, which may have said all went well.
+            title="Spotify automation token lost"
+            message="Spotify issued a new automation token, but it could not be saved, so the next run will fail. Renew SECRETS_WRITE_TOKEN, then create a new automation token in the app and update SPOTIFY_REFRESH_TOKEN."
+          elif [ "$CHECK_OUTCOME" = "failure" ]; then
+            message="SECRETS_WRITE_TOKEN was rejected, so no playlists were changed. Renew it, update the secret and run the workflow again."
+          elif [ -f "$MARKER" ]; then
+            exit 0
+          else
+            message="The workflow failed before it could send a report. Tap to open the run."
+          fi
           auth=()
           if [ -n "$NTFY_ACCESS_TOKEN" ]; then auth=(-H "Authorization: Bearer $NTFY_ACCESS_TOKEN"); fi
           curl -fsS "${auth[@]}" \
-            -H "Title: Scheduled playlist rebuild failed" -H "Priority: high" \
+            -H "Title: $title" -H "Priority: high" \
             -H "Tags: rotating_light" -H "Click: $RUN_URL" \
-            -d "The workflow failed before it could send a report. Tap to open the run." \
+            -d "$message" \
             "${NTFY_SERVER:-https://ntfy.sh}/$NTFY_TOPIC" > /dev/null
 
   report-early-failure:

@@ -4,7 +4,8 @@ import type { GitHubConfigTarget } from "./configSync";
 import { createHistoryEntry } from "./history";
 import { applyPreview, preparePreview } from "./rebuildService";
 import { setSessionValidator } from "./spotifyApi";
-import { refreshSpotifySession, sessionIsExpiring } from "./spotifyAuth";
+import { refreshSpotifySession, refreshTokenLifetimeMonths, sessionIsExpiring } from "./spotifyAuth";
+import type { RefreshTokenExpiry } from "./spotifyAuth";
 import { mergeRebuildHistory, recordRebuildHistory } from "./storage";
 import type { ConfigurationStoreSnapshot, RebuildHistoryEntry, SpotifySession } from "./types";
 import { generateID } from "./utils";
@@ -72,7 +73,8 @@ export async function runScheduledRebuild(options: ScheduledRebuildOptions): Pro
       const message = errorMessage(error);
       if (message.includes("invalid_grant")) {
         throw new Error(
-          "Spotify rejected the automation refresh token. Create a new automation token in the app and update the SPOTIFY_REFRESH_TOKEN secret."
+          `Spotify rejected the automation refresh token. Spotify stops accepting it ${refreshTokenLifetimeMonths} months after it was created. ` +
+            "Create a new automation token in the app, then update the SPOTIFY_REFRESH_TOKEN secret and the AUTOMATION_TOKEN_CREATED variable."
         );
       }
       throw new Error(`Spotify token refresh failed: ${message}`);
@@ -207,17 +209,46 @@ function playlistCount(count: number): string {
   return `${count} playlist${count === 1 ? "" : "s"}`;
 }
 
-/** Counts successful playlists; names only the ones that failed, since those need action. */
-export function formatReportNotification(report: ScheduledRebuildReport): NtfyNotification {
+/** How many days before the automation token stops working the report starts warning. */
+export const automationTokenWarningDays = 14;
+
+function tokenExpiryLine(expiry: RefreshTokenExpiry): string {
+  const when =
+    expiry.daysLeft <= 0 ? "now" : expiry.daysLeft === 1 ? "in 1 day" : `in ${expiry.daysLeft} days`;
+  return (
+    `Spotify stops accepting the automation token ${when} (${expiry.expiresOn}). ` +
+    "Create a new one in the app (Account → Create automation token), then update SPOTIFY_REFRESH_TOKEN and AUTOMATION_TOKEN_CREATED."
+  );
+}
+
+/**
+ * Counts successful playlists; names only the ones that failed, since those need action.
+ * Adds a reminder when the automation token stops working within `automationTokenWarningDays`.
+ */
+export function formatReportNotification(
+  report: ScheduledRebuildReport,
+  tokenExpiry: RefreshTokenExpiry | null = null
+): NtfyNotification {
   const failed = report.outcomes.filter((outcome) => outcome.status === "failed");
   const done = report.outcomes.filter((outcome) => outcome.status !== "failed");
   const doneLine = `${playlistCount(done.length)} ${report.dryRun ? "previewed (dry run)" : "updated"}`;
+  const tokenLine =
+    tokenExpiry && tokenExpiry.daysLeft <= automationTokenWarningDays ? tokenExpiryLine(tokenExpiry) : null;
 
   if (failed.length === 0 && !report.historyError) {
+    const summary = report.outcomes.length === 0 ? "No active configurations found." : doneLine;
+    if (tokenLine) {
+      return {
+        title: "Spotify playlist builder: renew the automation token",
+        message: `${summary}\n${tokenLine}`,
+        priority: 4,
+        tags: ["hourglass", "headphones"]
+      };
+    }
     // ntfy shows the "headphones" tag as 🎧 in front of the title.
     return {
       title: "Spotify playlist builder",
-      message: report.outcomes.length === 0 ? "No active configurations found." : doneLine,
+      message: summary,
       priority: 3,
       tags: ["headphones"]
     };
@@ -229,6 +260,9 @@ export function formatReportNotification(report: ScheduledRebuildReport): NtfyNo
   ];
   if (report.historyError) {
     lines.push(`History not saved: ${report.historyError}`);
+  }
+  if (tokenLine) {
+    lines.push(tokenLine);
   }
 
   return {
