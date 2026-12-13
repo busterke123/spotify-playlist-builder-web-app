@@ -54,6 +54,7 @@ Default response style is caveman lite.
 - `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow; only the deploy job may publish.
 - `.github/workflows/ci.yml`: tests and builds every pull request with a read-only token and no secrets.
 - `.github/dependabot.yml`: monthly grouped update PRs for npm packages and pinned actions.
+- `.github/workflows/dependabot-auto-merge.yml`: merges grouped minor/patch Dependabot PRs after CI passes, then dispatches Deploy and (for release paths) Release; runs no PR code.
 - `vite.config.ts`: Vite and Vitest configuration, including relative static asset base.
 - `package.json`: npm scripts and dependency manifest.
 - `README.md`: human setup, usage, development, deployment, and app-boundary notes.

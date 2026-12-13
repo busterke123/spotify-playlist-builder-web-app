@@ -1,5 +1,7 @@
 # Monthly update PRs for npm packages and the actions pinned in .github/workflows.
 # Minor and patch updates come grouped in one PR per ecosystem; major updates come one by one.
+# The grouped PRs merge on their own once CI passes (workflows/dependabot-auto-merge.yml, which
+# matches the group names below in the branch name); majors wait for a manual merge.
 # The cooldown skips versions released less than a week ago, so a bad release can be pulled first.
 #
 # Merging an npm update changes package-lock.json, which publishes a new patch release of the

@@ -1,0 +1,72 @@
+name: Dependabot auto-merge
+
+# Merges Dependabot's grouped minor/patch PRs (groups in .github/dependabot.yml) once CI has
+# passed on their latest commit. Major updates and security updates come as single PRs and
+# stay for a manual merge.
+#
+# Not GitHub's own auto-merge: a merge made with GITHUB_TOKEN starts no push workflows, so
+# Deploy and Release would silently not run. This job starts them itself after merging.
+# It never checks out or runs code from the PR.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (startsWith(github.event.workflow_run.head_branch, 'dependabot/npm_and_yarn/npm-minor-and-patch-') ||
+       startsWith(github.event.workflow_run.head_branch, 'dependabot/github_actions/actions-minor-and-patch-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: dependabot-auto-merge
+      cancel-in-progress: false
+    permissions:
+      contents: write # merge the PR
+      pull-requests: write # merge the PR
+      actions: write # start Deploy and Release, which the merge itself does not trigger
+    steps:
+      - name: Merge and start Deploy and Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          pr="$(gh api "repos/$repo/pulls?state=open&base=main&head=$GITHUB_REPOSITORY_OWNER:$HEAD_BRANCH" --jq '.[0] // empty')"
+          if [ -z "$pr" ]; then
+            echo "No open PR to main for this branch; nothing to do."; exit 0
+          fi
+          number="$(jq -r .number <<<"$pr")"
+          author="$(jq -r .user.login <<<"$pr")"
+          head="$(jq -r .head.sha <<<"$pr")"
+          if [ "$author" != "dependabot[bot]" ]; then
+            echo "::error::PR #$number is not from Dependabot."; exit 1
+          fi
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "PR #$number has moved on since this CI run; its own CI run decides."; exit 0
+          fi
+
+          # Release runs on pushes that touch these paths; keep in step with release.yml.
+          release_paths='^(src/lib/|automation/|package\.json$|package-lock\.json$|tsconfig\.automation\.json$|\.github/workflows/(scheduled-rebuild|release)\.yml$)'
+          files="$(gh api "repos/$repo/pulls/$number/files?per_page=100" --jq '.[].filename')"
+
+          # The sha pins the merge to the commit CI passed on.
+          gh api -X PUT "repos/$repo/pulls/$number/merge" -f sha="$HEAD_SHA" -f merge_method=merge --silent
+          echo "Merged PR #$number."
+
+          gh api -X POST "repos/$repo/actions/workflows/deploy.yml/dispatches" -f ref=main --silent
+          echo "Started Deploy GitHub Pages."
+          if grep -qE "$release_paths" <<<"$files"; then
+            gh api -X POST "repos/$repo/actions/workflows/release.yml/dispatches" -f ref=main --silent
+            echo "Started Release rebuild script."
+          fi
