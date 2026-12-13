@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 import { defaultConfigPath, parseRepoReference } from "../lib/configSync";
 import { formatDateTime } from "../lib/utils";
@@ -41,14 +41,26 @@ interface GitHubSyncPanelProps {
   sync: GitHubSync;
   localConfigurationCount: number;
   onError: (message: string | null) => void;
+  /** Told when the "which copy to keep" choice opens or closes; the connection is not saved until it is made. */
+  onPendingChoiceChange?: (isPending: boolean) => void;
 }
 
 /** Connection form, status and manual save/load for the GitHub config repo (settings section body). */
-export function GitHubSyncPanel({ sync, localConfigurationCount, onError }: GitHubSyncPanelProps): ReactElement {
+export function GitHubSyncPanel({
+  sync,
+  localConfigurationCount,
+  onError,
+  onPendingChoiceChange
+}: GitHubSyncPanelProps): ReactElement {
   const [form, setForm] = useState({ repo: "", path: defaultConfigPath, token: "" });
   const [isConnecting, setIsConnecting] = useState(false);
   /** Set when GitHub already has configurations: the user picks which copy to keep. */
   const [pendingChoice, setPendingChoice] = useState<{ target: ConnectTarget; remoteCount: number } | null>(null);
+  const isChoicePending = pendingChoice !== null;
+
+  useEffect(() => {
+    onPendingChoiceChange?.(isChoicePending);
+  }, [isChoicePending, onPendingChoiceChange]);
 
   const finishConnect = async (target: ConnectTarget, keep: "github" | "this-device") => {
     setIsConnecting(true);

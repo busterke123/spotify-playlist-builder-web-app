@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ChangeEvent, ReactElement, ReactNode } from "react";
 import type { SpotifySession } from "../lib/types";
 import type { GitHubSync } from "../useGitHubSync";
@@ -74,14 +74,25 @@ export function AccountModal({
 }: AccountModalProps): ReactElement {
   const backupImportInputRef = useRef<HTMLInputElement | null>(null);
   const syncNeedsAttention = gitHubSync.status.type === "error" || gitHubSync.status.type === "unsaved";
+  const [isSyncChoicePending, setIsSyncChoicePending] = useState(false);
+
+  /** Closing mid-connect would drop the connection, which is only saved once a copy is chosen. */
+  const requestClose = () => {
+    if (
+      !isSyncChoicePending ||
+      window.confirm("GitHub sync is not connected yet: choose which copy to keep first. Close anyway?")
+    ) {
+      onClose();
+    }
+  };
 
   return (
     <Modal
       title="Settings"
       className="account-modal"
-      onDismiss={onClose}
+      onDismiss={requestClose}
       headerAction={
-        <button className="button button--ghost" onClick={onClose}>
+        <button className="button button--ghost" onClick={requestClose}>
           Close
         </button>
       }
@@ -129,7 +140,12 @@ export function AccountModal({
         isInitiallyOpen={syncNeedsAttention}
         isAlert={syncNeedsAttention}
       >
-        <GitHubSyncPanel sync={gitHubSync} localConfigurationCount={localConfigurationCount} onError={onError} />
+        <GitHubSyncPanel
+          sync={gitHubSync}
+          localConfigurationCount={localConfigurationCount}
+          onError={onError}
+          onPendingChoiceChange={setIsSyncChoicePending}
+        />
       </SettingsSection>
 
       <SettingsSection title="Scheduled automation">
