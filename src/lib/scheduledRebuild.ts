@@ -217,7 +217,7 @@ function tokenExpiryLine(expiry: RefreshTokenExpiry): string {
     expiry.daysLeft <= 0 ? "now" : expiry.daysLeft === 1 ? "in 1 day" : `in ${expiry.daysLeft} days`;
   return (
     `Spotify stops accepting the automation token ${when} (${expiry.expiresOn}). ` +
-    "Create a new one in the app (Account → Create automation token), then update SPOTIFY_REFRESH_TOKEN and AUTOMATION_TOKEN_CREATED."
+    "Create a new one in the app (Settings → Scheduled automation → Create automation token), then update SPOTIFY_REFRESH_TOKEN and AUTOMATION_TOKEN_CREATED."
   );
 }
 

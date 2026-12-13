@@ -19,16 +19,49 @@ function renderSyncStatus(status: GitHubSyncStatus): string {
   }
 }
 
+/** A few words for the settings section header. */
+export function shortSyncStatus(status: GitHubSyncStatus): string {
+  switch (status.type) {
+    case "off":
+      return "Off";
+    case "syncing":
+      return "Syncing…";
+    case "synced":
+      return "Synced";
+    case "unsaved":
+      return "Not saved";
+    case "error":
+      return "Error";
+  }
+}
+
+type ConnectTarget = Parameters<GitHubSync["connect"]>[0];
+
 interface GitHubSyncPanelProps {
   sync: GitHubSync;
   localConfigurationCount: number;
   onError: (message: string | null) => void;
 }
 
-/** Connection form, status and manual save/load for the GitHub config repo. */
+/** Connection form, status and manual save/load for the GitHub config repo (settings section body). */
 export function GitHubSyncPanel({ sync, localConfigurationCount, onError }: GitHubSyncPanelProps): ReactElement {
   const [form, setForm] = useState({ repo: "", path: defaultConfigPath, token: "" });
   const [isConnecting, setIsConnecting] = useState(false);
+  /** Set when GitHub already has configurations: the user picks which copy to keep. */
+  const [pendingChoice, setPendingChoice] = useState<{ target: ConnectTarget; remoteCount: number } | null>(null);
+
+  const finishConnect = async (target: ConnectTarget, keep: "github" | "this-device") => {
+    setIsConnecting(true);
+    try {
+      await sync.connect(target, keep);
+      setPendingChoice(null);
+      setForm({ repo: "", path: defaultConfigPath, token: "" });
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Could not connect GitHub sync.");
+    } finally {
+      setIsConnecting(false);
+    }
+  };
 
   const connect = async () => {
     const repo = parseRepoReference(form.repo);
@@ -41,7 +74,7 @@ export function GitHubSyncPanel({ sync, localConfigurationCount, onError }: GitH
       return;
     }
 
-    const target = {
+    const target: ConnectTarget = {
       ...repo,
       path: form.path.trim() || defaultConfigPath,
       token: form.token.trim(),
@@ -49,40 +82,59 @@ export function GitHubSyncPanel({ sync, localConfigurationCount, onError }: GitH
     };
     onError(null);
     setIsConnecting(true);
+    let remoteCount: number | null;
     try {
-      const remoteCount = await sync.inspect(target);
-      let keep: "github" | "this-device" = "this-device";
-      // An empty GitHub copy is never offered as a replacement for this device's data.
-      if (remoteCount !== null && remoteCount > 0) {
-        const plural = remoteCount === 1 ? "" : "s";
-        if (window.confirm(`GitHub already has ${remoteCount} configuration${plural}. Load them on this device?`)) {
-          keep = "github";
-        } else if (
-          window.confirm(
-            `Overwrite the GitHub copy with this device's ${localConfigurationCount} configuration${
-              localConfigurationCount === 1 ? "" : "s"
-            }?`
-          )
-        ) {
-          keep = "this-device";
-        } else {
-          return;
-        }
-      }
-      await sync.connect(target, keep);
-      setForm({ repo: "", path: defaultConfigPath, token: "" });
+      remoteCount = await sync.inspect(target);
     } catch (error) {
       onError(error instanceof Error ? error.message : "Could not connect GitHub sync.");
-    } finally {
       setIsConnecting(false);
+      return;
     }
+    setIsConnecting(false);
+    // An empty GitHub copy is never offered as a replacement for this device's data.
+    if (remoteCount !== null && remoteCount > 0) {
+      setPendingChoice({ target, remoteCount });
+      return;
+    }
+    await finishConnect(target, "this-device");
   };
 
-  return (
-    <section className="subpanel sync-panel">
-      <div className="panel__header">
-        <h3>GitHub sync</h3>
+  const plural = (count: number) => (count === 1 ? "" : "s");
+
+  if (pendingChoice) {
+    return (
+      <div className="sync-choice" role="group" aria-labelledby="sync-choice-title">
+        <p id="sync-choice-title">
+          <strong>
+            GitHub already has {pendingChoice.remoteCount} configuration{plural(pendingChoice.remoteCount)}.
+          </strong>{" "}
+          This device has {localConfigurationCount}. Which copy do you want to keep?
+        </p>
+        <div className="sync-choice__actions">
+          <button
+            className="button button--secondary button--block"
+            disabled={isConnecting}
+            onClick={() => void finishConnect(pendingChoice.target, "github")}
+          >
+            Use GitHub&apos;s copy on this device
+          </button>
+          <button
+            className="button button--ghost button--block"
+            disabled={isConnecting}
+            onClick={() => void finishConnect(pendingChoice.target, "this-device")}
+          >
+            Replace GitHub&apos;s copy with this device&apos;s
+          </button>
+          <button className="button button--ghost button--block" disabled={isConnecting} onClick={() => setPendingChoice(null)}>
+            Cancel
+          </button>
+        </div>
       </div>
+    );
+  }
+
+  return (
+    <div className="sync-panel">
       {sync.settings ? (
         <>
           <dl className="account-grid">
@@ -103,7 +155,7 @@ export function GitHubSyncPanel({ sync, localConfigurationCount, onError }: GitH
               </dd>
             </div>
           </dl>
-          <label className="checkbox-row">
+          <label className="checkbox">
             <input
               type="checkbox"
               checked={sync.settings.autoSync}
@@ -181,6 +233,6 @@ export function GitHubSyncPanel({ sync, localConfigurationCount, onError }: GitH
           </div>
         </>
       )}
-    </section>
+    </div>
   );
 }

@@ -46,10 +46,10 @@ http://127.0.0.1:5173/
 ## Features
 
 - Connect Spotify from the browser
-- Browse current user playlists
+- Pick playlists from a searchable full-screen picker (built for phones)
 - Create a private target playlist in Spotify
-- Save editable playlist configurations
-- Archive and restore configurations
+- Save editable playlist configurations, with a live percentage total and "Split evenly"
+- Archive (from the editor), restore and delete configurations
 - Rebuild previews before writing
 - Export and import JSON backups of browser-saved data
 - Random and percent selection modes
@@ -68,12 +68,13 @@ http://127.0.0.1:5173/
 
 ## Local persistence
 
-- Configurations and rebuild history are stored under `spotify-playlist-builder.snapshot.v1` in `localStorage`.
+- Configurations and rebuild history are stored under `spotify-playlist-builder.snapshot.v1` in `localStorage`. Deleting a configuration also records its id and deletion time in the snapshot (`deletedConfigurationIDs`), so GitHub sync does not bring it back.
+- If the stored snapshot cannot be read, the app starts empty, warns, and keeps the unreadable data under `spotify-playlist-builder.snapshot.v1.unreadable` instead of overwriting it.
 - Spotify sessions are stored under `spotify-playlist-builder.spotify-session` in `localStorage`.
 - Pending PKCE state is stored under `spotify-playlist-builder.auth-state` in `sessionStorage` while Spotify redirects back.
 - Browser-saved data persists across logins on the same browser. Without GitHub sync it does not sync across browsers or devices.
 - GitHub sync settings, including the GitHub token, are stored under `spotify-playlist-builder.github-sync.v1` in `localStorage`. An unfinished push is flagged under `spotify-playlist-builder.github-sync.pending`.
-- The Backup panel exports and imports a versioned JSON snapshot. Importing a backup replaces the current browser snapshot after confirmation.
+- The Backup section in Settings exports and imports a versioned JSON snapshot. Importing a backup replaces the current browser snapshot after confirmation.
 - If Spotify rejects a refresh token with `invalid_grant`, the app clears the stored Spotify session and requires a fresh login.
 
 ## Spotify Authorization
@@ -156,10 +157,10 @@ A scheduled GitHub Actions workflow rebuilds every active (not archived) configu
 
 The workflow runs in your **private config repo**, not in this public repo. The config file, the secrets and the run logs all stay private:
 
-1. The app saves configurations to `playlist-builder.json` in the config repo (Account → GitHub sync). With automatic saving on, every change is pushed. Configurations merge one by one: when two devices edit different configurations both edits are kept, and when they edit the same one the later edit wins. On open, the app merges in the GitHub copy; if that copy is empty and this device has configurations, it uploads this device's copy instead. "Load from GitHub" discards this device's list for the GitHub one, and the first save after importing a backup replaces the GitHub list. With automatic saving off, changes stay on the device, marked as not saved, until you save them or load the GitHub copy; opening the app never overwrites them.
+1. The app saves configurations to `playlist-builder.json` in the config repo (Settings → GitHub sync). With automatic saving on, every change is pushed. Configurations merge one by one: when two devices edit different configurations both edits are kept, and when they edit the same one the later edit wins. On open, the app merges in the GitHub copy; if that copy is empty and this device has configurations, it uploads this device's copy instead. "Load from GitHub" discards this device's list for the GitHub one, and the first save after importing a backup replaces the GitHub list. A deleted configuration stays deleted on every device that syncs. With automatic saving off, changes stay on the device, marked as not saved, until you save them or load the GitHub copy; opening the app never overwrites them.
 2. The config repo's workflow is a few lines: a schedule, plus a call to this repo's reusable workflow `.github/workflows/scheduled-rebuild.yml` at a pinned commit. A `resolve` job reads that commit from the job's OIDC token. The script itself is built once per version, not on every run: pushing a `v*` tag runs `.github/workflows/release.yml`, which tests and bundles `automation/scheduled-rebuild.ts` and publishes it as a release asset with a signed build provenance attestation.
 3. The `rebuild` job finds the release tagged at the pinned commit, downloads the bundle, checks with `gh attestation verify` that this repo's release workflow built it from exactly that commit, and runs it with plain Node. It reads the config file and writes rebuild history back with the repo's built-in token, so runs show up in the app.
-4. The job uses its own Spotify grant, created with Account → Create automation token. That token is never stored in the browser. If Spotify rotates it, the workflow saves the new one back to the `SPOTIFY_REFRESH_TOKEN` secret. Spotify stops accepting it 6 months after you create it; with the `AUTOMATION_TOKEN_CREATED` variable set, the ntfy report warns you in the last two weeks.
+4. The job uses its own Spotify grant, created with Settings → Scheduled automation → Create automation token. That token is never stored in the browser. If Spotify rotates it, the workflow saves the new one back to the `SPOTIFY_REFRESH_TOKEN` secret. Spotify stops accepting it 6 months after you create it; with the `AUTOMATION_TOKEN_CREATED` variable set, the ntfy report warns you in the last two weeks.
 
 The reusable workflow only has a `workflow_call` trigger, so it never runs in this public repo. When called, the `github` context, token, secrets and logs belong to the config repo.
 
@@ -167,9 +168,9 @@ The reusable workflow only has a `workflow_call` trigger, so it never runs in th
 
 1. Create a **private** repo for the config, for example `playlist-builder-config`.
 2. Make sure a release exists (Actions → Release rebuild script → Run workflow on `main` creates one). Pin the config repo to its commit with a `# vX.Y.Z` comment after the hash, and add `.github/dependabot.yml` for the `github-actions` ecosystem so new releases arrive as PRs. Add `.github/workflows/scheduled-rebuild.yml` to the config repo, pinned to that tagged commit. It calls `busterke123/spotify-playlist-builder-web-app/.github/workflows/scheduled-rebuild.yml@<commit>` with `permissions: contents: write, id-token: write` and passes the secrets below by name. See the config repo's README.
-3. Create a fine-grained GitHub token for **the browser**: only the config repo, permission Contents: read and write. In the app, open Account → GitHub sync, enter `owner/playlist-builder-config` and the token, and connect.
+3. Create a fine-grained GitHub token for **the browser**: only the config repo, permission Contents: read and write. In the app, open Settings (gear icon) → GitHub sync, enter `owner/playlist-builder-config` and the token, and connect.
 4. Create a second fine-grained token for **saving rotated Spotify tokens**: only the config repo, permission Secrets: read and write.
-5. In the app, open Account → Create automation token, sign in to Spotify, and copy the token.
+5. In the app, open Settings → Scheduled automation → Create automation token, sign in to Spotify, and copy the token.
 6. In ntfy, subscribe to a long random topic name (for example from `openssl rand -hex 16`).
 7. In the config repo, Settings → Secrets and variables → Actions, add these secrets:
 
@@ -207,8 +208,8 @@ Variables (Settings → Secrets and variables → Actions → Variables):
 
 - Shipping a change to the scheduled rebuild is automatic up to one approval: merging a change to `src/lib/`, `automation/`, the npm manifests, `tsconfig.automation.json` or the two rebuild workflows publishes the next patch release (`v1.0.0` → `v1.0.1`). Dependabot in the config repo opens a PR the next morning that pins the new release; merge it. For a minor or major version, run Actions → Release rebuild script on `main` with that version, or push the tag yourself.
 - Optionally turn on release immutability (Settings → General → Releases) so a published release asset cannot be replaced. The attestation check already rejects a replaced file.
-- Renew the automation token every 6 months: Spotify stops accepting it 6 months after you create it. Create a new one in the app, then update `SPOTIFY_REFRESH_TOKEN` and `AUTOMATION_TOKEN_CREATED`. The ntfy report reminds you in the last two weeks when `AUTOMATION_TOKEN_CREATED` is set. If a run reports that Spotify rejected the refresh token, do the same.
-- Renew both GitHub tokens before they expire; put the expiry dates in your calendar. An expired browser token shows as a sync error in Account → GitHub sync. An expired `SECRETS_WRITE_TOKEN` stops the scheduled run before it changes anything, and ntfy says so: renew it and run the workflow again.
+- Renew the automation token every 6 months: Spotify stops accepting it 6 months after you create it. Create a new one in the app (Settings → Scheduled automation), then update `SPOTIFY_REFRESH_TOKEN` and `AUTOMATION_TOKEN_CREATED`. The ntfy report reminds you in the last two weeks when `AUTOMATION_TOKEN_CREATED` is set. If a run reports that Spotify rejected the refresh token, do the same.
+- Renew both GitHub tokens before they expire; put the expiry dates in your calendar. An expired browser token shows as a sync error in Settings → GitHub sync. An expired `SECRETS_WRITE_TOKEN` stops the scheduled run before it changes anything, and ntfy says so: renew it and run the workflow again.
 - Dependabot opens monthly PRs in this repo for npm packages and pinned actions, and `.github/workflows/ci.yml` tests and builds every PR. Merging an npm update publishes a new release, which then arrives in the config repo as its own Dependabot PR.
 
 ## Relationship To The Local App

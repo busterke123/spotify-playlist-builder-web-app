@@ -95,6 +95,11 @@ export interface RebuildHistoryEntry {
 export interface ConfigurationStoreSnapshot {
   configurations: PlaylistConfigurationDraft[];
   rebuildHistoryByConfigurationID: Record<string, RebuildHistoryEntry[]>;
+  /**
+   * Deleted configuration ids and when they were deleted. Sync keeps these so a deleted
+   * configuration does not come back from GitHub or another device. Absent when empty.
+   */
+  deletedConfigurationIDs?: Record<string, string>;
 }
 
 export interface ConfigurationRebuildStateIdle {

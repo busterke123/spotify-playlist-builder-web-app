@@ -1,27 +1,31 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import { createEmptyConfiguration, validateConfiguration } from "../lib/configuration";
-import type { PlaylistConfigurationDraft, PlaylistSummary } from "../lib/types";
+import type { PlaylistConfigurationDraft, PlaylistSummary, SelectionMode } from "../lib/types";
 import { clamp } from "../lib/utils";
+import { CloseIcon } from "./icons";
+import { Modal } from "./Modal";
+import { PlaylistPicker } from "./PlaylistPicker";
+import type { PickerMode } from "./PlaylistPicker";
 
-type PickerMode = "target" | "sources";
+const selectionModeHints: Record<SelectionMode, string> = {
+  random: "Picks tracks at random from all source playlists together.",
+  percent: "Each source playlist contributes a set share of the tracks."
+};
 
-interface EditorState {
-  draft: PlaylistConfigurationDraft;
-  validationIssues: string[];
-  saveError: string | null;
-  pickerMode: PickerMode | null;
-  isCreatingTargetPlaylist: boolean;
+/** Reads a whole number typed into a number field; an empty field reads as 0. */
+function wholeNumber(value: string, max: number): number {
+  return value === "" ? 0 : clamp(Math.trunc(Number(value)) || 0, 0, max);
 }
 
-function initialEditorState(configuration?: PlaylistConfigurationDraft): EditorState {
-  return {
-    draft: configuration ? structuredClone(configuration) : createEmptyConfiguration(),
-    validationIssues: [],
-    saveError: null,
-    pickerMode: null,
-    isCreatingTargetPlaylist: false
-  };
+/** Splits 100% over `count` sources, giving the remainder to the first ones. */
+function evenPercentages(count: number): number[] {
+  const base = Math.floor(100 / count);
+  return Array.from({ length: count }, (_, index) => base + (index < 100 - base * count ? 1 : 0));
+}
+
+function percentageTotal(draft: PlaylistConfigurationDraft): number {
+  return draft.sourcePlaylists.reduce((total, sourcePlaylist) => total + (sourcePlaylist.percentage ?? 0), 0);
 }
 
 interface ConfigurationEditorProps {
@@ -32,11 +36,12 @@ interface ConfigurationEditorProps {
   onLoadPlaylists: () => Promise<unknown>;
   onCreatePlaylist: (name: string) => Promise<PlaylistSummary>;
   onSave: (draft: PlaylistConfigurationDraft) => void;
+  onArchive: (configurationID: string) => void;
   onClose: () => void;
   onError: (message: string) => void;
 }
 
-/** Modal editor for one configuration, with the Spotify playlist picker. */
+/** Editor for one configuration, with the Spotify playlist picker. */
 export function ConfigurationEditor({
   configuration,
   isExisting,
@@ -44,348 +49,324 @@ export function ConfigurationEditor({
   onLoadPlaylists,
   onCreatePlaylist,
   onSave,
+  onArchive,
   onClose,
   onError
 }: ConfigurationEditorProps): ReactElement {
-  const [editorState, setEditorState] = useState<EditorState>(() => initialEditorState(configuration));
+  const [initialDraft] = useState<PlaylistConfigurationDraft>(() =>
+    configuration ? structuredClone(configuration) : createEmptyConfiguration()
+  );
+  const [draft, setDraft] = useState<PlaylistConfigurationDraft>(initialDraft);
+  const [validationIssues, setValidationIssues] = useState<string[]>([]);
   // Known once the playlists have been loaded for the picker.
   const followedPlaylistIDs = new Set(
     playlistCache.filter((playlist) => !playlist.isOwnOrCollaborative).map((playlist) => playlist.id)
   );
+  const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
+  const [isLoadingPlaylists, setIsLoadingPlaylists] = useState(false);
+  const issuesRef = useRef<HTMLDivElement | null>(null);
+  const fieldID = useId();
+
+  const isDirty = JSON.stringify(draft) !== JSON.stringify(initialDraft);
+  const isPercentMode = draft.selectionMode === "percent";
+  const total = percentageTotal(draft);
+
+  useEffect(() => {
+    if (validationIssues.length > 0) {
+      issuesRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  }, [validationIssues]);
+
+  const updateDraft = (updater: (current: PlaylistConfigurationDraft) => PlaylistConfigurationDraft) => {
+    setDraft(updater);
+    setValidationIssues([]);
+  };
+
+  /** Asks before throwing away edits on a stray backdrop tap or Escape. */
+  const requestClose = () => {
+    if (!isDirty || window.confirm("Discard your unsaved changes?")) {
+      onClose();
+    }
+  };
 
   const saveDraft = () => {
-    const issues = validateConfiguration(editorState.draft);
+    const issues = validateConfiguration(draft);
     if (issues.length > 0) {
-      setEditorState({
-        ...editorState,
-        validationIssues: issues
-      });
+      setValidationIssues(issues);
       return;
     }
-
-    onSave(editorState.draft);
+    onSave(draft);
   };
 
-  const updateDraft = (updater: (draft: PlaylistConfigurationDraft) => PlaylistConfigurationDraft) => {
-    setEditorState((currentState) => ({
-      ...currentState,
-      draft: updater(currentState.draft),
-      validationIssues: [],
-      saveError: null
-    }));
+  const archive = () => {
+    if (!isDirty || window.confirm("Archive without saving your changes?")) {
+      onArchive(draft.id);
+    }
   };
 
-  const openPicker = async (pickerMode: PickerMode) => {
+  const openPicker = async (mode: PickerMode) => {
+    setPickerMode(mode);
+    setIsLoadingPlaylists(true);
     try {
       await onLoadPlaylists();
-      setEditorState((currentState) => ({ ...currentState, pickerMode }));
     } catch (error) {
       onError(error instanceof Error ? error.message : "Could not load playlists.");
+      if (playlistCache.length === 0) {
+        setPickerMode(null);
+      }
+    } finally {
+      setIsLoadingPlaylists(false);
     }
   };
 
-  const createTargetPlaylist = async () => {
+  const pickTarget = (playlist: PlaylistSummary) => {
+    updateDraft((current) => ({ ...current, targetPlaylistID: playlist.id, targetPlaylistName: playlist.name }));
+    setPickerMode(null);
+  };
+
+  const toggleSource = (playlist: PlaylistSummary) => {
+    updateDraft((current) => {
+      if (current.sourcePlaylists.some((sourcePlaylist) => sourcePlaylist.playlistID === playlist.id)) {
+        return {
+          ...current,
+          sourcePlaylists: current.sourcePlaylists.filter((sourcePlaylist) => sourcePlaylist.playlistID !== playlist.id)
+        };
+      }
+      return {
+        ...current,
+        sourcePlaylists: [
+          ...current.sourcePlaylists,
+          {
+            id: playlist.id,
+            playlistID: playlist.id,
+            playlistName: playlist.name,
+            // A new source takes whatever share is still unassigned.
+            percentage: current.selectionMode === "percent" ? Math.max(0, 100 - percentageTotal(current)) : undefined
+          }
+        ]
+      };
+    });
+  };
+
+  const createTarget = async (name: string) => {
     try {
-      setEditorState({
-        ...editorState,
-        isCreatingTargetPlaylist: true,
-        saveError: null
-      });
-      const playlist = await onCreatePlaylist(editorState.draft.targetPlaylistName);
-      setEditorState((currentState) => ({
-        ...currentState,
-        isCreatingTargetPlaylist: false,
-        draft: {
-          ...currentState.draft,
-          targetPlaylistID: playlist.id,
-          targetPlaylistName: playlist.name
-        }
-      }));
+      pickTarget(await onCreatePlaylist(name));
     } catch (error) {
-      setEditorState((currentState) => ({
-        ...currentState,
-        isCreatingTargetPlaylist: false,
-        saveError: error instanceof Error ? error.message : "Could not create playlist."
-      }));
+      onError(error instanceof Error ? error.message : "Could not create playlist.");
     }
+  };
+
+  const splitEvenly = () => {
+    updateDraft((current) => {
+      const percentages = evenPercentages(current.sourcePlaylists.length);
+      return {
+        ...current,
+        sourcePlaylists: current.sourcePlaylists.map((sourcePlaylist, index) => ({
+          ...sourcePlaylist,
+          percentage: percentages[index]
+        }))
+      };
+    });
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <section className="modal modal--large" onClick={(event) => event.stopPropagation()}>
-        <div className="panel__header">
-          <h2>{isExisting ? "Edit configuration" : "New configuration"}</h2>
-          <button className="button button--ghost" onClick={onClose}>
-            Close
-          </button>
-        </div>
-        <div className="editor-grid">
-          <div className="field">
-            <label>Configuration name</label>
-            <input
-              value={editorState.draft.name}
-              onChange={(event) => updateDraft((draft) => ({ ...draft, name: event.target.value }))}
-            />
-          </div>
-          <div className="field">
-            <label>Selection mode</label>
-            <select
-              value={editorState.draft.selectionMode}
-              onChange={(event) =>
-                updateDraft((draft) => ({
-                  ...draft,
-                  selectionMode: event.target.value as PlaylistConfigurationDraft["selectionMode"],
-                  sourcePlaylists:
-                    event.target.value === "percent"
-                      ? draft.sourcePlaylists.map((sourcePlaylist) => ({
-                          ...sourcePlaylist,
-                          percentage: sourcePlaylist.percentage ?? 0
-                        }))
-                      : draft.sourcePlaylists
-                }))
-              }
-            >
-              <option value="random">Random</option>
-              <option value="percent">Percent</option>
-            </select>
-          </div>
-          <div className="field">
-            <label>Target track count</label>
-            <input
-              type="number"
-              min={1}
-              max={500}
-              value={editorState.draft.targetTrackCount}
-              onChange={(event) =>
-                updateDraft((draft) => ({
-                  ...draft,
-                  targetTrackCount: clamp(Number(event.target.value) || 1, 1, 500)
-                }))
-              }
-            />
-          </div>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={editorState.draft.isArchived}
-              onChange={(event) =>
-                updateDraft((draft) => ({
-                  ...draft,
-                  isArchived: event.target.checked
-                }))
-              }
-            />
-            Archive configuration
-          </label>
-        </div>
-
-        <section className="subpanel">
-          <div className="panel__header">
-            <h3>Target playlist</h3>
-          </div>
-          <div className="editor-grid">
-            <div className="field field--full">
-              <label>Target playlist name</label>
-              <input
-                value={editorState.draft.targetPlaylistName}
-                onChange={(event) =>
-                  updateDraft((draft) => ({
-                    ...draft,
-                    targetPlaylistName: event.target.value
-                  }))
-                }
-              />
-            </div>
-            <div className="card-actions">
-              <button className="button button--secondary" onClick={() => void openPicker("target")}>
-                Browse Spotify playlists
-              </button>
-              <button
-                className="button button--ghost"
-                onClick={() => void createTargetPlaylist()}
-                disabled={editorState.isCreatingTargetPlaylist || editorState.draft.targetPlaylistName.trim() === ""}
-              >
-                {editorState.isCreatingTargetPlaylist ? "Creating…" : "Create target playlist in Spotify"}
-              </button>
-            </div>
-          </div>
-          {editorState.draft.targetPlaylistID ? (
-            <p className="inline-note">Selected target: {editorState.draft.targetPlaylistName}</p>
-          ) : (
-            <p className="inline-note">
-              Pick a Spotify playlist you own or collaborate on, or create a new private one.
-            </p>
-          )}
-        </section>
-
-        <section className="subpanel">
-          <div className="panel__header">
-            <h3>Source playlists</h3>
-            <button className="button button--secondary" onClick={() => void openPicker("sources")}>
-              Add source playlist
+    <Modal
+      title={isExisting ? "Edit configuration" : "New configuration"}
+      className="modal--large editor-modal"
+      onDismiss={requestClose}
+      footer={
+        <>
+          {isExisting ? (
+            <button className="button button--ghost modal__footer-start" onClick={archive}>
+              Archive
             </button>
-          </div>
-          {editorState.draft.sourcePlaylists.length === 0 ? (
-            <div className="panel__empty">No source playlists selected.</div>
-          ) : (
-            <div className="source-list">
-              {editorState.draft.sourcePlaylists.map((sourcePlaylist) => (
-                <div className="source-row" key={sourcePlaylist.id}>
-                  <div className="field field--grow">
-                    <label>Source playlist name</label>
-                    <input value={sourcePlaylist.playlistName} readOnly />
-                  </div>
-                  {editorState.draft.selectionMode === "percent" ? (
-                    <div className="field">
-                      <label>Contribution %</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={sourcePlaylist.percentage ?? 0}
-                        onChange={(event) =>
-                          updateDraft((draft) => ({
-                            ...draft,
-                            sourcePlaylists: draft.sourcePlaylists.map((item) =>
-                              item.id === sourcePlaylist.id
-                                ? {
-                                    ...item,
-                                    percentage: clamp(Number(event.target.value) || 0, 0, 100)
-                                  }
-                                : item
-                            )
-                          }))
-                        }
-                      />
-                    </div>
-                  ) : null}
-                  <button
-                    className="button button--ghost"
-                    onClick={() =>
-                      updateDraft((draft) => ({
-                        ...draft,
-                        sourcePlaylists: draft.sourcePlaylists.filter((item) => item.id !== sourcePlaylist.id)
-                      }))
-                    }
-                  >
-                    Remove
-                  </button>
-                  {followedPlaylistIDs.has(sourcePlaylist.playlistID) ? (
-                    <p className="inline-note inline-note--warning source-row__note">
-                      You only follow this playlist. Spotify may not return its tracks, and then rebuilds fail. Use a
-                      playlist you own or collaborate on, for example a copy of this one.
-                    </p>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {editorState.validationIssues.length > 0 ? (
-          <section className="notice notice--error">
-            <div>
-              <strong>Fix before saving</strong>
-              <ul className="issue-list">
-                {editorState.validationIssues.map((issue) => (
-                  <li key={issue}>{issue}</li>
-                ))}
-              </ul>
-            </div>
-          </section>
-        ) : null}
-        {editorState.saveError ? <div className="notice notice--error">{editorState.saveError}</div> : null}
-
-        <div className="modal__footer">
+          ) : null}
           <button className="button button--ghost" onClick={onClose}>
             Cancel
           </button>
           <button className="button button--primary" onClick={saveDraft}>
             Save
           </button>
-        </div>
-
-        {editorState.pickerMode ? (
-          <div className="picker">
-            <div className="panel__header">
-              <h3>{editorState.pickerMode === "target" ? "Target playlist" : "Source playlists"}</h3>
-              <button
-                className="button button--ghost"
-                onClick={() => setEditorState({ ...editorState, pickerMode: null })}
-              >
-                Done
-              </button>
-            </div>
-            <div className="picker-list">
-              {playlistCache.map((playlist) => {
-                // Only owners and collaborators can change a playlist, so a followed one cannot be a target.
-                const targetDisabled =
-                  editorState.pickerMode === "target" &&
-                  (!playlist.isOwnOrCollaborative ||
-                    editorState.draft.sourcePlaylists.some((sourcePlaylist) => sourcePlaylist.playlistID === playlist.id));
-                const sourceDisabled =
-                  editorState.pickerMode === "sources" &&
-                  editorState.draft.targetPlaylistID === playlist.id;
-                const isDisabled = targetDisabled || sourceDisabled;
-                const showsFollowedWarning = editorState.pickerMode === "sources" && !playlist.isOwnOrCollaborative;
-
-                return (
-                  <button
-                    className={showsFollowedWarning ? "picker-row picker-row--warning" : "picker-row"}
-                    key={playlist.id}
-                    disabled={isDisabled}
-                    onClick={() => {
-                      if (editorState.pickerMode === "target") {
-                        setEditorState({
-                          ...editorState,
-                          pickerMode: null,
-                          draft: {
-                            ...editorState.draft,
-                            targetPlaylistID: playlist.id,
-                            targetPlaylistName: playlist.name
-                          }
-                        });
-                        return;
-                      }
-
-                      if (
-                        editorState.draft.sourcePlaylists.some(
-                          (sourcePlaylist) => sourcePlaylist.playlistID === playlist.id
-                        )
-                      ) {
-                        return;
-                      }
-
-                      setEditorState({
-                        ...editorState,
-                        draft: {
-                          ...editorState.draft,
-                          sourcePlaylists: [
-                            ...editorState.draft.sourcePlaylists,
-                            {
-                              id: playlist.id,
-                              playlistID: playlist.id,
-                              playlistName: playlist.name,
-                              percentage: editorState.draft.selectionMode === "percent" ? 0 : undefined
-                            }
-                          ]
-                        }
-                      });
-                    }}
-                  >
-                    <span>{playlist.name}</span>
-                    <span className="picker-row__meta">
-                      {playlist.ownerDisplayName}
-                      {playlist.trackCount === null ? "" : ` • ${playlist.trackCount} tracks`}
-                      {playlist.isOwnOrCollaborative ? "" : " • followed"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+        </>
+      }
+    >
+      {validationIssues.length > 0 ? (
+        <div className="notice notice--error" ref={issuesRef} role="alert">
+          <div>
+            <strong>Fix before saving</strong>
+            <ul className="issue-list">
+              {validationIssues.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+            </ul>
           </div>
-        ) : null}
+        </div>
+      ) : null}
+
+      <div className="editor-grid">
+        <div className="field field--full">
+          <label htmlFor={`${fieldID}-name`}>Configuration name</label>
+          <input
+            id={`${fieldID}-name`}
+            value={draft.name}
+            autoComplete="off"
+            onChange={(event) => updateDraft((current) => ({ ...current, name: event.target.value }))}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`${fieldID}-mode`}>Selection mode</label>
+          <select
+            id={`${fieldID}-mode`}
+            value={draft.selectionMode}
+            aria-describedby={`${fieldID}-mode-hint`}
+            onChange={(event) => {
+              const selectionMode = event.target.value as SelectionMode;
+              updateDraft((current) => ({
+                ...current,
+                selectionMode,
+                sourcePlaylists:
+                  selectionMode === "percent"
+                    ? current.sourcePlaylists.map((sourcePlaylist) => ({
+                        ...sourcePlaylist,
+                        percentage: sourcePlaylist.percentage ?? 0
+                      }))
+                    : current.sourcePlaylists
+              }));
+            }}
+          >
+            <option value="random">Random</option>
+            <option value="percent">Percent</option>
+          </select>
+          <p className="field__hint" id={`${fieldID}-mode-hint`}>
+            {selectionModeHints[draft.selectionMode]}
+          </p>
+        </div>
+        <div className="field">
+          <label htmlFor={`${fieldID}-count`}>Number of tracks</label>
+          <input
+            id={`${fieldID}-count`}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={500}
+            value={draft.targetTrackCount === 0 ? "" : draft.targetTrackCount}
+            onChange={(event) =>
+              updateDraft((current) => ({ ...current, targetTrackCount: wholeNumber(event.target.value, 500) }))
+            }
+          />
+          <p className="field__hint">Between 1 and 500.</p>
+        </div>
+      </div>
+
+      <section className="editor-section" aria-labelledby={`${fieldID}-target`}>
+        <h3 id={`${fieldID}-target`}>Target playlist</h3>
+        <p className="field__hint">A rebuild replaces everything in this playlist.</p>
+        {draft.targetPlaylistID ? (
+          <div className="selected-playlist">
+            <span className="selected-playlist__name">{draft.targetPlaylistName}</span>
+            <button className="button button--secondary" onClick={() => void openPicker("target")}>
+              Change
+            </button>
+          </div>
+        ) : (
+          <button className="button button--secondary button--block" onClick={() => void openPicker("target")}>
+            Choose target playlist
+          </button>
+        )}
       </section>
-    </div>
+
+      <section className="editor-section" aria-labelledby={`${fieldID}-sources`}>
+        <div className="editor-section__header">
+          <h3 id={`${fieldID}-sources`}>Source playlists</h3>
+          {isPercentMode && draft.sourcePlaylists.length > 0 ? (
+            <span className={total === 100 ? "percent-total" : "percent-total percent-total--warn"} role="status">
+              Total {total}%{total === 100 ? "" : " of 100%"}
+            </span>
+          ) : null}
+        </div>
+        {draft.sourcePlaylists.length === 0 ? (
+          <p className="panel__empty">No source playlists yet.</p>
+        ) : (
+          <ul className="source-list">
+            {draft.sourcePlaylists.map((sourcePlaylist) => (
+              <li
+                className={
+                  followedPlaylistIDs.has(sourcePlaylist.playlistID) ? "source-row source-row--warning" : "source-row"
+                }
+                key={sourcePlaylist.id}
+              >
+                <span className="source-row__name">{sourcePlaylist.playlistName}</span>
+                {isPercentMode ? (
+                  <span className="percent-input">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={100}
+                      placeholder="0"
+                      aria-label={`Share of ${sourcePlaylist.playlistName} in percent`}
+                      value={sourcePlaylist.percentage ? sourcePlaylist.percentage : ""}
+                      onChange={(event) =>
+                        updateDraft((current) => ({
+                          ...current,
+                          sourcePlaylists: current.sourcePlaylists.map((item) =>
+                            item.id === sourcePlaylist.id
+                              ? { ...item, percentage: wholeNumber(event.target.value, 100) }
+                              : item
+                          )
+                        }))
+                      }
+                    />
+                    <span aria-hidden="true">%</span>
+                  </span>
+                ) : null}
+                <button
+                  className="button button--ghost icon-button"
+                  aria-label={`Remove ${sourcePlaylist.playlistName}`}
+                  onClick={() =>
+                    updateDraft((current) => ({
+                      ...current,
+                      sourcePlaylists: current.sourcePlaylists.filter((item) => item.id !== sourcePlaylist.id)
+                    }))
+                  }
+                >
+                  <CloseIcon />
+                </button>
+                {followedPlaylistIDs.has(sourcePlaylist.playlistID) ? (
+                  <p className="inline-note inline-note--warning source-row__note">
+                    You only follow this playlist. Spotify may not return its tracks, and then rebuilds fail. Use a
+                    playlist you own or collaborate on, for example a copy of this one.
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="card-actions">
+          <button className="button button--secondary" onClick={() => void openPicker("sources")}>
+            Add source playlists
+          </button>
+          {isPercentMode && draft.sourcePlaylists.length > 1 ? (
+            <button className="button button--ghost" onClick={splitEvenly}>
+              Split evenly
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      {pickerMode ? (
+        <PlaylistPicker
+          mode={pickerMode}
+          playlists={playlistCache}
+          isLoading={isLoadingPlaylists}
+          targetPlaylistID={draft.targetPlaylistID}
+          sourcePlaylistIDs={draft.sourcePlaylists.map((sourcePlaylist) => sourcePlaylist.playlistID)}
+          onPickTarget={pickTarget}
+          onToggleSource={toggleSource}
+          onCreateTarget={createTarget}
+          onClose={() => setPickerMode(null)}
+        />
+      ) : null}
+    </Modal>
   );
 }

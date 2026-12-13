@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 
 const sessionKey = "spotify-playlist-builder.spotify-session";
@@ -38,12 +38,13 @@ beforeEach(() => {
 
 afterEach(() => {
   window.localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("App", () => {
   test("asks for Spotify login when there is no session", async () => {
     render(<App />);
-    expect(await screen.findByText("Spotify login required")).toBeTruthy();
+    expect(await screen.findByText("Connect Spotify to start")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Connect Spotify" })).toBeTruthy();
   });
 
@@ -62,9 +63,9 @@ describe("App", () => {
     expect(await screen.findByText("Run - Techno")).toBeTruthy();
     expect(screen.getByText("Run - Techno source")).toBeTruthy();
     expect(screen.getByText("1 active")).toBeTruthy();
-    expect(screen.getByText("1 stored")).toBeTruthy();
+    expect(screen.getByText("1 archived")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Edit configuration" }));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("heading", { name: "Edit configuration" })).toBeTruthy();
     expect((screen.getByDisplayValue("Run - Techno") as HTMLInputElement).value).toBe("Run - Techno");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -76,14 +77,66 @@ describe("App", () => {
     expect(screen.getByText("Fix before saving")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
-    await user.click(screen.getByRole("button", { name: "Show rebuild history" }));
+    await user.click(screen.getByRole("button", { name: "History" }));
     expect(screen.getByText("Confirmed rebuilds for this configuration will appear here.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Close" }));
 
-    await user.click(screen.getByRole("button", { name: "Open Spotify account" }));
-    expect(screen.getByRole("heading", { name: "GitHub sync" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    await user.click(screen.getByText("GitHub sync"));
     expect(screen.getByRole("button", { name: "Connect GitHub sync" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Close" }));
+  });
+
+  test("asks before a backdrop tap throws away editor changes", async () => {
+    storeSession();
+    window.localStorage.setItem(
+      snapshotKey,
+      JSON.stringify({ configurations: [configuration("a", "Run - Techno", false)], rebuildHistoryByConfigurationID: {} })
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit configuration" });
+    await user.type(within(dialog).getByLabelText("Configuration name"), "!");
+    await user.click(dialog.parentElement as HTMLElement);
+
+    expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes?");
+    expect(screen.getByRole("dialog", { name: "Edit configuration" })).toBeTruthy();
+    expect(screen.getByDisplayValue("Run - Techno!")).toBeTruthy();
+  });
+
+  test("archiving from the editor and deleting from the archive", async () => {
+    storeSession();
+    window.localStorage.setItem(
+      snapshotKey,
+      JSON.stringify({ configurations: [configuration("a", "Run - Techno", false)], rebuildHistoryByConfigurationID: {} })
+    );
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    expect(screen.getByText("1 archived")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByText("0 archived")).toBeTruthy();
+    const stored = JSON.parse(window.localStorage.getItem(snapshotKey) ?? "{}");
+    expect(stored.configurations).toEqual([]);
+    expect(Object.keys(stored.deletedConfigurationIDs)).toEqual(["a"]);
+  });
+
+  test("shows errors above open modals", async () => {
+    storeSession();
+    window.localStorage.setItem(snapshotKey, "{\"configurations\":\"bad\"}");
+    render(<App />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("could not be read");
+    expect(alert.closest(".toast")).toBeTruthy();
   });
 
   test("restoring an archived configuration moves it to the active list", async () => {

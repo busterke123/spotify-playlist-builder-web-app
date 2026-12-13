@@ -29,7 +29,7 @@ Default response style is caveman lite.
 ## Repo Map
 
 - `src/App.tsx`: top-level page; composes the panels and modals, owns the snapshot, playlist cache and backup import/export.
-- `src/components/`: UI pieces: `ConfigurationsPanel`, `ArchivedPanel`, `ConfigurationEditor` (editor state and playlist picker), `RebuildPreviewModal`, `RebuildHistoryModal`, `AccountModal`, `GitHubSyncPanel`, `AutomationTokenModal`.
+- `src/components/`: UI pieces: `Modal` (shared dialog shell, full-screen sheet on phones), `ConfigurationsPanel`, `ArchivedPanel`, `ConfigurationEditor` (editor state), `PlaylistPicker` (searchable playlist picker), `RebuildPreviewModal`, `RebuildHistoryModal`, `AccountModal` (Settings), `GitHubSyncPanel`, `AutomationTokenModal`, `icons`.
 - `src/hooks/useSpotifySession.ts`: Spotify session state, PKCE redirect completion, automation token hand-off.
 - `src/hooks/useRebuild.ts`: browser preview/rebuild flow, per-configuration rebuild state, one operation at a time.
 - `src/main.tsx`: React entry point.
