@@ -11,17 +11,17 @@
     "build:automation": "tsc --noEmit -p tsconfig.automation.json && esbuild automation/scheduled-rebuild.ts --bundle --platform=node --format=esm --target=node20 --outfile=automation-dist/scheduled-rebuild.mjs"
   },
   "dependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "^14.6.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/node": "^22.20.8",
-    "@types/react": "^19.0.12",
-    "@types/react-dom": "^19.0.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.0.0",
-    "esbuild": "^0.25.12",
+    "esbuild": "^0.28.2",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
