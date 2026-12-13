@@ -129,6 +129,37 @@ describe("App", () => {
     expect(Object.keys(stored.deletedConfigurationIDs)).toEqual(["a"]);
   });
 
+  test("asks before closing settings while the GitHub connect choice is open", async () => {
+    storeSession();
+    window.localStorage.setItem(
+      snapshotKey,
+      JSON.stringify({ configurations: [configuration("a", "Run - Techno", false)], rebuildHistoryByConfigurationID: {} })
+    );
+    const remoteFile = JSON.stringify({
+      version: 1,
+      exportedAt: "2026-12-13T00:00:00.000Z",
+      snapshot: { configurations: [configuration("r", "Remote", false)], rebuildHistoryByConfigurationID: {} }
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ content: btoa(remoteFile), sha: "abc", encoding: "base64" }), { status: 200 })
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Open settings" }));
+    await user.click(screen.getByText("GitHub sync"));
+    await user.type(screen.getByLabelText("Config repo"), "me/config");
+    await user.type(screen.getByLabelText("GitHub token"), "github_pat_test");
+    await user.click(screen.getByRole("button", { name: "Connect GitHub sync" }));
+    expect(await screen.findByText("GitHub already has 1 configuration.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(confirm).toHaveBeenCalledWith("GitHub sync is not connected yet: choose which copy to keep first. Close anyway?");
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    expect(window.localStorage.getItem("spotify-playlist-builder.github-sync.v1")).toBeNull();
+  });
+
   test("shows errors above open modals", async () => {
     storeSession();
     window.localStorage.setItem(snapshotKey, "{\"configurations\":\"bad\"}");
