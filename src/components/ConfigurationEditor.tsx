@@ -48,6 +48,10 @@ export function ConfigurationEditor({
   onError
 }: ConfigurationEditorProps): ReactElement {
   const [editorState, setEditorState] = useState<EditorState>(() => initialEditorState(configuration));
+  // Known once the playlists have been loaded for the picker.
+  const followedPlaylistIDs = new Set(
+    playlistCache.filter((playlist) => !playlist.isOwnOrCollaborative).map((playlist) => playlist.id)
+  );
 
   const saveDraft = () => {
     const issues = validateConfiguration(editorState.draft);
@@ -208,7 +212,9 @@ export function ConfigurationEditor({
           {editorState.draft.targetPlaylistID ? (
             <p className="inline-note">Selected target: {editorState.draft.targetPlaylistName}</p>
           ) : (
-            <p className="inline-note">Pick an existing Spotify playlist or create a new private one.</p>
+            <p className="inline-note">
+              Pick a Spotify playlist you own or collaborate on, or create a new private one.
+            </p>
           )}
         </section>
 
@@ -264,6 +270,12 @@ export function ConfigurationEditor({
                   >
                     Remove
                   </button>
+                  {followedPlaylistIDs.has(sourcePlaylist.playlistID) ? (
+                    <p className="inline-note inline-note--warning source-row__note">
+                      You only follow this playlist. Spotify may not return its tracks, and then rebuilds fail. Use a
+                      playlist you own or collaborate on, for example a copy of this one.
+                    </p>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -306,17 +318,20 @@ export function ConfigurationEditor({
             </div>
             <div className="picker-list">
               {playlistCache.map((playlist) => {
+                // Only owners and collaborators can change a playlist, so a followed one cannot be a target.
                 const targetDisabled =
                   editorState.pickerMode === "target" &&
-                  editorState.draft.sourcePlaylists.some((sourcePlaylist) => sourcePlaylist.playlistID === playlist.id);
+                  (!playlist.isOwnOrCollaborative ||
+                    editorState.draft.sourcePlaylists.some((sourcePlaylist) => sourcePlaylist.playlistID === playlist.id));
                 const sourceDisabled =
                   editorState.pickerMode === "sources" &&
                   editorState.draft.targetPlaylistID === playlist.id;
                 const isDisabled = targetDisabled || sourceDisabled;
+                const showsFollowedWarning = editorState.pickerMode === "sources" && !playlist.isOwnOrCollaborative;
 
                 return (
                   <button
-                    className="picker-row"
+                    className={showsFollowedWarning ? "picker-row picker-row--warning" : "picker-row"}
                     key={playlist.id}
                     disabled={isDisabled}
                     onClick={() => {
@@ -360,7 +375,9 @@ export function ConfigurationEditor({
                   >
                     <span>{playlist.name}</span>
                     <span className="picker-row__meta">
-                      {playlist.ownerDisplayName} • {playlist.trackCount} tracks
+                      {playlist.ownerDisplayName}
+                      {playlist.trackCount === null ? "" : ` • ${playlist.trackCount} tracks`}
+                      {playlist.isOwnOrCollaborative ? "" : " • followed"}
                     </span>
                   </button>
                 );

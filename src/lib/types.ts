@@ -24,8 +24,15 @@ export interface PlaylistSummary {
   id: string;
   name: string;
   ownerDisplayName: string;
-  trackCount: number;
+  /** Number of items in the playlist, or null when Spotify does not say. */
+  trackCount: number | null;
   isPublic: boolean | null;
+  /**
+   * Whether the user owns or collaborates on the playlist. Only those playlists can be a target,
+   * and since Spotify's February 2026 Web API changes only their items are returned, so a
+   * playlist the user only follows may not work as a source.
+   */
+  isOwnOrCollaborative: boolean;
 }
 
 export interface SpotifySession {

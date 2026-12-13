@@ -593,6 +593,11 @@ code {
   font-size: 13px;
 }
 
+.inline-note--warning,
+.picker-row--warning .picker-row__meta {
+  color: var(--accent-warm);
+}
+
 .subpanel {
   display: grid;
   gap: 12px;
@@ -608,6 +613,11 @@ code {
   grid-template-columns: minmax(0, 1fr) 150px auto;
   gap: 10px;
   align-items: end;
+}
+
+.source-row__note {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 .source-row .field--grow {
