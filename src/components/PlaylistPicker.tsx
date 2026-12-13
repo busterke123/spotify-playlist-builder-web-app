@@ -125,17 +125,34 @@ export function PlaylistPicker({
             const isSource = sourceIDs.has(playlist.id);
             const isTarget = playlist.id === targetPlaylistID;
             const isSelected = mode === "target" ? isTarget : isSource;
+            // Only owners and collaborators can change a playlist, so a followed one cannot be the target.
             const blockedReason =
               mode === "target" && isSource
                 ? "Already a source playlist"
-                : mode === "sources" && isTarget
-                  ? "This is the target playlist"
-                  : null;
+                : mode === "target" && !playlist.isOwnOrCollaborative
+                  ? "You only follow this playlist, so it cannot be the target"
+                  : mode === "sources" && isTarget
+                    ? "This is the target playlist"
+                    : null;
+            const details = [
+              playlist.ownerDisplayName,
+              playlist.trackCount === null ? null : `${playlist.trackCount} tracks`,
+              playlist.isOwnOrCollaborative ? null : "followed"
+            ]
+              .filter((detail) => detail !== null)
+              .join(" · ");
+            const rowClasses = ["picker-row"];
+            if (isSelected) {
+              rowClasses.push("picker-row--selected");
+            }
+            if (mode === "sources" && !playlist.isOwnOrCollaborative) {
+              rowClasses.push("picker-row--warning");
+            }
 
             return (
               <li key={playlist.id}>
                 <button
-                  className={isSelected ? "picker-row picker-row--selected" : "picker-row"}
+                  className={rowClasses.join(" ")}
                   disabled={blockedReason !== null}
                   aria-pressed={mode === "sources" ? isSelected : undefined}
                   onClick={() => (mode === "target" ? onPickTarget(playlist) : onToggleSource(playlist))}
@@ -143,7 +160,7 @@ export function PlaylistPicker({
                   <span className="picker-row__text">
                     <span className="picker-row__name">{playlist.name}</span>
                     <span className="picker-row__meta">
-                      {blockedReason ?? `${playlist.ownerDisplayName} · ${playlist.trackCount} tracks`}
+                      {blockedReason ?? details}
                     </span>
                   </span>
                   {isSelected ? (

@@ -135,7 +135,8 @@ export function AccountModal({
       <SettingsSection title="Scheduled automation">
         <p className="inline-note">
           Create a separate Spotify token for the scheduled rebuild in your config repo. It is shown once and never
-          stored in this browser, so it does not interfere with this session.
+          stored in this browser, so it does not interfere with this session. Spotify stops accepting it 6 months
+          after you create it, so create a new one before then.
         </p>
         <div className="card-actions">
           <button className="button button--secondary" onClick={onCreateAutomationToken}>

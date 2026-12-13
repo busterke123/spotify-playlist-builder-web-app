@@ -10,3 +10,4 @@ coverage
 automation-dist
 .serena
 docs/superpowers
+vite.config.d.ts

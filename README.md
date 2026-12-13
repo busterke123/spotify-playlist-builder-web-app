@@ -88,6 +88,15 @@ Requested scopes are defined in `src/lib/spotifyAuth.ts`:
 - `playlist-modify-private`
 - `playlist-modify-public`
 
+Spotify stops accepting a refresh token 6 months after the sign-in that created it, however often it is refreshed. The browser session then asks you to connect Spotify again; the automation token has to be recreated (see [Maintenance](#maintenance)).
+
+## Spotify API limits
+
+The app follows Spotify's February 2026 Web API changes: it creates playlists with `POST /me/playlists`, reads and writes playlist contents through `/playlists/{id}/items`, and reads item counts from `items.total` (falling back to `tracks.total` for apps that still get the older shape).
+
+- Spotify only returns the tracks of playlists you own or collaborate on. The playlist picker marks playlists you only follow, and the editor warns when one is a source: if Spotify refuses its tracks, rebuilds of that configuration fail. Only playlists you own or collaborate on can be a target.
+- A Personal tier app (formerly Development Mode) needs a Spotify Premium account and serves up to 5 users. Its API quota is shared by all apps of the developer account. When the quota is used up, Spotify answers `429` with `"reason": "QUOTA_EXCEEDED"` and the app stops instead of retrying.
+
 ## Setup
 
 1. Create a Spotify app in the Spotify developer dashboard.
@@ -151,7 +160,7 @@ The workflow runs in your **private config repo**, not in this public repo. The 
 1. The app saves configurations to `playlist-builder.json` in the config repo (Settings → GitHub sync). With automatic saving on, every change is pushed. Configurations merge one by one: when two devices edit different configurations both edits are kept, and when they edit the same one the later edit wins. On open, the app merges in the GitHub copy; if that copy is empty and this device has configurations, it uploads this device's copy instead. "Load from GitHub" discards this device's list for the GitHub one, and the first save after importing a backup replaces the GitHub list. A deleted configuration stays deleted on every device that syncs. With automatic saving off, changes stay on the device, marked as not saved, until you save them or load the GitHub copy; opening the app never overwrites them.
 2. The config repo's workflow is a few lines: a schedule, plus a call to this repo's reusable workflow `.github/workflows/scheduled-rebuild.yml` at a pinned commit. A `resolve` job reads that commit from the job's OIDC token. The script itself is built once per version, not on every run: pushing a `v*` tag runs `.github/workflows/release.yml`, which tests and bundles `automation/scheduled-rebuild.ts` and publishes it as a release asset with a signed build provenance attestation.
 3. The `rebuild` job finds the release tagged at the pinned commit, downloads the bundle, checks with `gh attestation verify` that this repo's release workflow built it from exactly that commit, and runs it with plain Node. It reads the config file and writes rebuild history back with the repo's built-in token, so runs show up in the app.
-4. The job uses its own Spotify grant, created with Settings → Scheduled automation → Create automation token. That token is never stored in the browser. If Spotify rotates it, the workflow saves the new one back to the `SPOTIFY_REFRESH_TOKEN` secret.
+4. The job uses its own Spotify grant, created with Settings → Scheduled automation → Create automation token. That token is never stored in the browser. If Spotify rotates it, the workflow saves the new one back to the `SPOTIFY_REFRESH_TOKEN` secret. Spotify stops accepting it 6 months after you create it; with the `AUTOMATION_TOKEN_CREATED` variable set, the ntfy report warns you in the last two weeks.
 
 The reusable workflow only has a `workflow_call` trigger, so it never runs in this public repo. When called, the `github` context, token, secrets and logs belong to the config repo.
 
@@ -173,9 +182,15 @@ The reusable workflow only has a `workflow_call` trigger, so it never runs in th
 | `SECRETS_WRITE_TOKEN` | the secrets token from step 4 |
 | `NTFY_ACCESS_TOKEN` | optional, for a protected ntfy topic |
 
-Optional variables: `CONFIG_PATH` (default `playlist-builder.json`) and `NTFY_SERVER` (default `https://ntfy.sh`).
+Variables (Settings → Secrets and variables → Actions → Variables):
 
-8. Run the workflow once from the Actions tab with **Dry run** checked, then once without. The "Save rotated Spotify refresh token" step logs whether Spotify kept the same token. Keep `SECRETS_WRITE_TOKEN` even if it has not rotated yet: Spotify can rotate the token on any refresh, and without this secret the new token is lost and the next run fails.
+| Variable | Value |
+| --- | --- |
+| `AUTOMATION_TOKEN_CREATED` | recommended: the date you created the automation token, like `2026-12-12` (the token dialog shows it). The run warns two weeks before Spotify stops accepting the token. |
+| `CONFIG_PATH` | optional, default `playlist-builder.json` |
+| `NTFY_SERVER` | optional, default `https://ntfy.sh` |
+
+8. Run the workflow once from the Actions tab with **Dry run** checked, then once without. The "Check the secrets token" step confirms `SECRETS_WRITE_TOKEN` works, and the "Save rotated Spotify refresh token" step logs whether Spotify issued a new token. Keep `SECRETS_WRITE_TOKEN` even if it has not rotated yet: Spotify can rotate the token on any refresh, and without this secret the new token is lost and the next run fails.
 
 ### Security model
 
@@ -184,6 +199,7 @@ Optional variables: `CONFIG_PATH` (default `playlist-builder.json`) and `NTFY_SE
 - One commit hash in the config repo pins both the workflow and the app code, so a change in this public repo cannot change what runs with your tokens until you bump it. Actions are pinned to commit hashes, and workflow permissions default to none.
 - Only the small `resolve` job may request an OIDC token. It runs no third-party code, and nothing trusts that token. It only reads which commit the workflow came from.
 - Every credential, including a newly rotated Spotify token, is masked in the logs.
+- The run checks `SECRETS_WRITE_TOKEN` before it refreshes the Spotify token, so an expired secrets token stops the run before Spotify can issue a token that could not be saved. If saving a new token still fails, ntfy gets a separate alert even when the rebuild itself went well.
 - The browser token can change files in the config repo but not workflow files: changing `.github/workflows/` needs the separate Workflows permission. The secrets token can overwrite the config repo's Actions secrets but cannot read them or push code. Give both an expiry date.
 - An ntfy topic on `ntfy.sh` is readable by anyone who knows its name, and a notification names a playlist only when its rebuild failed, together with the error (otherwise it just says how many playlists were updated). Use a long random name, or a protected topic with `NTFY_ACCESS_TOKEN`.
 - GitHub Pages serves all of an account's Pages sites from one origin, so they share `localStorage`. Only host your own code there.
@@ -192,8 +208,9 @@ Optional variables: `CONFIG_PATH` (default `playlist-builder.json`) and `NTFY_SE
 
 - Shipping a change to the scheduled rebuild is automatic up to one approval: merging a change to `src/lib/`, `automation/`, the npm manifests, `tsconfig.automation.json` or the two rebuild workflows publishes the next patch release (`v1.0.0` → `v1.0.1`). Dependabot in the config repo opens a PR the next morning that pins the new release; merge it. For a minor or major version, run Actions → Release rebuild script on `main` with that version, or push the tag yourself.
 - Optionally turn on release immutability (Settings → General → Releases) so a published release asset cannot be replaced. The attestation check already rejects a replaced file.
-- If the run reports that Spotify rejected the refresh token, create a new automation token in the app and update `SPOTIFY_REFRESH_TOKEN`.
-- Renew both GitHub tokens before they expire; put the expiry dates in your calendar. An expired browser token shows as a sync error in Settings → GitHub sync. An expired `SECRETS_WRITE_TOKEN` only shows when Spotify next rotates the automation token: that run fails and you have to create a new automation token.
+- Renew the automation token every 6 months: Spotify stops accepting it 6 months after you create it. Create a new one in the app (Settings → Scheduled automation), then update `SPOTIFY_REFRESH_TOKEN` and `AUTOMATION_TOKEN_CREATED`. The ntfy report reminds you in the last two weeks when `AUTOMATION_TOKEN_CREATED` is set. If a run reports that Spotify rejected the refresh token, do the same.
+- Renew both GitHub tokens before they expire; put the expiry dates in your calendar. An expired browser token shows as a sync error in Settings → GitHub sync. An expired `SECRETS_WRITE_TOKEN` stops the scheduled run before it changes anything, and ntfy says so: renew it and run the workflow again.
+- Dependabot opens monthly PRs in this repo for npm packages and pinned actions, and `.github/workflows/ci.yml` tests and builds every PR. Merging an npm update publishes a new release, which then arrives in the config repo as its own Dependabot PR.
 
 ## Relationship To The Local App
 
@@ -209,7 +226,9 @@ Required repository secret:
 
 - `VITE_SPOTIFY_CLIENT_ID`
 
-The workflow runs on pushes to `main`, installs dependencies with `npm ci`, runs `npm test`, builds with `npm run build`, uploads `dist`, and deploys with GitHub Pages.
+The workflow runs on pushes to `main`, installs dependencies with `npm ci`, runs `npm test`, builds with `npm run build`, uploads `dist`, and deploys with GitHub Pages. The build job only gets read access; publishing rights (`pages: write`, `id-token: write`) belong to the deploy job, which runs no npm code.
+
+Pull requests run `.github/workflows/ci.yml` (`npm ci`, tests, both builds) with a read-only token and no secrets.
 
 Also make sure the Spotify app dashboard includes the final GitHub Pages URL as an allowed redirect URI, including the trailing slash.
 

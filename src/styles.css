@@ -753,11 +753,28 @@ textarea:focus {
 .source-row {
   display: flex;
   align-items: center;
+  /* Lets a long name truncate instead of widening the list past the screen. */
+  min-width: 0;
   gap: 8px;
   padding: 6px 6px 6px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel-alt);
+}
+
+/* A followed source gets a warning on its own line below the name, share and remove button. */
+.source-row--warning {
+  flex-wrap: wrap;
+}
+
+.source-row--warning .source-row__name {
+  flex-basis: 0;
+}
+
+.source-row__note {
+  flex: 1 0 100%;
+  padding: 0 6px 4px 0;
+  font-size: 13px;
 }
 
 .source-row__name {
@@ -790,7 +807,9 @@ textarea:focus {
   white-space: nowrap;
 }
 
-.percent-total--warn {
+.percent-total--warn,
+.inline-note--warning,
+.picker-row--warning .picker-row__meta {
   color: var(--accent-warm);
 }
 

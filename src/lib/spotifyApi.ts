@@ -1,14 +1,25 @@
 import type { PlaylistRebuildSourceTrack, PlaylistSummary, SpotifySession } from "./types";
 import { ensureValidSession } from "./spotifyAuth";
 
+/**
+ * Item counts on a playlist object. Spotify renamed `tracks` to `items` in its February 2026
+ * Web API changes; apps that still get the old shape have `tracks`, so read both.
+ */
+interface SpotifyPlaylistCounts {
+  items?: { total?: number | null } | null;
+  tracks?: { total?: number | null } | null;
+}
+
 interface SpotifyPlaylistPageResponse {
-  items: Array<{
-    id: string;
-    name: string;
-    owner: { display_name?: string | null };
-    tracks: { total: number };
-    public?: boolean | null;
-  }>;
+  items: Array<
+    SpotifyPlaylistCounts & {
+      id: string;
+      name: string;
+      owner?: { id?: string | null; display_name?: string | null } | null;
+      collaborative?: boolean | null;
+      public?: boolean | null;
+    }
+  >;
   next: string | null;
 }
 
@@ -28,6 +39,28 @@ interface SpotifyTrackPageResponse {
 }
 
 const maxRateLimitRetries = 3;
+/** The longest rate-limit wait worth sitting through; a longer Retry-After fails the request instead. */
+const maxRateLimitWaitMs = 60_000;
+
+/** A Spotify Web API request that failed, with its HTTP status. */
+export class SpotifyRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "SpotifyRequestError";
+    this.status = status;
+  }
+}
+
+/** Since July 2026 a used-up Development Mode quota is a 429 whose JSON body has `"reason": "QUOTA_EXCEEDED"`. */
+function isQuotaExceeded(body: string): boolean {
+  return /"reason"\s*:\s*"QUOTA_EXCEEDED"/.test(body);
+}
+
+function playlistItemCount(playlist: SpotifyPlaylistCounts): number | null {
+  return playlist.items?.total ?? playlist.tracks?.total ?? null;
+}
 
 type SessionValidator = (session: SpotifySession) => Promise<SpotifySession>;
 
@@ -58,16 +91,31 @@ async function spotifyRequest<T>(
       }
     });
 
-    if (response.status === 429 && attempt < maxRateLimitRetries) {
+    if (response.status === 429) {
+      const message = await response.text();
+      if (isQuotaExceeded(message)) {
+        // Waiting does not help: the quota is shared by the developer account and resets later.
+        throw new SpotifyRequestError(
+          429,
+          "Spotify request failed (429): the Spotify API quota for this developer account is used up. Try again later."
+        );
+      }
       const retryAfterSeconds = Number(response.headers.get("Retry-After"));
       const baseSeconds = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? retryAfterSeconds : 1;
-      await delay(baseSeconds * 1000 * 2 ** attempt);
-      continue;
+      const waitMs = baseSeconds * 1000 * 2 ** attempt;
+      if (attempt < maxRateLimitRetries && waitMs <= maxRateLimitWaitMs) {
+        await delay(waitMs);
+        continue;
+      }
+      throw new SpotifyRequestError(429, `Spotify request failed (429): ${message || response.statusText}`);
     }
 
     if (!response.ok) {
       const message = await response.text();
-      throw new Error(`Spotify request failed (${response.status}): ${message || response.statusText}`);
+      throw new SpotifyRequestError(
+        response.status,
+        `Spotify request failed (${response.status}): ${message || response.statusText}`
+      );
     }
 
     if (response.status === 204) {
@@ -85,21 +133,33 @@ export async function fetchCurrentUserPlaylists(session: SpotifySession): Promis
   playlists: PlaylistSummary[];
   session: SpotifySession;
 }> {
+  // The current user's ID tells owned playlists from followed ones: Spotify only returns
+  // the items of playlists the user owns or collaborates on.
+  const currentUserResponse = await spotifyRequest<SpotifyCurrentUserResponse>(
+    session,
+    "https://api.spotify.com/v1/me"
+  );
+  const currentUserID = currentUserResponse.data.id;
   let currentURL = "https://api.spotify.com/v1/me/playlists?limit=50";
-  let currentSession = session;
+  let currentSession = currentUserResponse.session;
   const playlists: PlaylistSummary[] = [];
 
   while (currentURL) {
     const response = await spotifyRequest<SpotifyPlaylistPageResponse>(currentSession, currentURL);
     currentSession = response.session;
     playlists.push(
-      ...response.data.items.map((item) => ({
-        id: item.id,
-        name: item.name,
-        ownerDisplayName: item.owner.display_name ?? "Unknown owner",
-        trackCount: item.tracks.total,
-        isPublic: item.public ?? null
-      }))
+      ...response.data.items.map((item) => {
+        const ownerID = item.owner?.id ?? null;
+        return {
+          id: item.id,
+          name: item.name,
+          ownerDisplayName: item.owner?.display_name ?? "Unknown owner",
+          trackCount: playlistItemCount(item),
+          isPublic: item.public ?? null,
+          // Without an owner ID there is nothing to compare, so do not flag the playlist.
+          isOwnOrCollaborative: item.collaborative === true || ownerID === null || ownerID === currentUserID
+        };
+      })
     );
     currentURL = response.data.next ?? "";
   }
@@ -120,18 +180,15 @@ export async function createPlaylist(
     throw new Error("Enter a target playlist name before creating it in Spotify.");
   }
 
-  const currentUserResponse = await spotifyRequest<SpotifyCurrentUserResponse>(
-    session,
-    "https://api.spotify.com/v1/me"
-  );
-  const encodedUserID = encodeURIComponent(currentUserResponse.data.id.trim());
-  const createResponse = await spotifyRequest<{
-    id: string;
-    name: string;
-    public?: boolean | null;
-    owner?: { display_name?: string | null };
-    tracks?: { total?: number | null };
-  }>(currentUserResponse.session, `https://api.spotify.com/v1/users/${encodedUserID}/playlists`, {
+  // POST /users/{user_id}/playlists was removed in Spotify's February 2026 Web API changes.
+  const createResponse = await spotifyRequest<
+    SpotifyPlaylistCounts & {
+      id: string;
+      name: string;
+      public?: boolean | null;
+      owner?: { display_name?: string | null };
+    }
+  >(session, "https://api.spotify.com/v1/me/playlists", {
     method: "POST",
     headers: {
       "Content-Type": "application/json"
@@ -148,8 +205,9 @@ export async function createPlaylist(
       name: createResponse.data.name,
       ownerDisplayName:
         createResponse.data.owner?.display_name ?? "You",
-      trackCount: createResponse.data.tracks?.total ?? 0,
-      isPublic: createResponse.data.public ?? null
+      trackCount: playlistItemCount(createResponse.data) ?? 0,
+      isPublic: createResponse.data.public ?? null,
+      isOwnOrCollaborative: true
     },
     session: createResponse.session
   };

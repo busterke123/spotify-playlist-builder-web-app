@@ -23,7 +23,7 @@ The Spotify playlist that a rebuild will replace. The app can also create a new 
 _Avoid_: destination playlist unless describing a generic data flow.
 
 **Source playlist**:
-A Spotify playlist that contributes tracks to a rebuild configuration. One configuration has one or more source playlists.
+A Spotify playlist that contributes tracks to a rebuild configuration. One configuration has one or more source playlists. It should be a playlist the user owns or collaborates on: since February 2026 Spotify only returns the tracks of those, so the app warns about a **followed playlist** (one the user only follows) as a source.
 _Avoid_: input playlist.
 
 **Rebuild preview**:
@@ -65,7 +65,7 @@ The scheduled GitHub Actions run in the config repo, which calls this repo's reu
 _Avoid_: cron server, worker.
 
 **Automation token**:
-A Spotify refresh token from a separate PKCE login made for the scheduled rebuild. It is shown once in the app, kept only in the config repo's `SPOTIFY_REFRESH_TOKEN` Actions secret, and never stored in the browser.
+A Spotify refresh token from a separate PKCE login made for the scheduled rebuild. It is shown once in the app, kept only in the config repo's `SPOTIFY_REFRESH_TOKEN` Actions secret, and never stored in the browser. Spotify stops accepting it 6 months after it was created; the `AUTOMATION_TOKEN_CREATED` Actions variable records that date so the scheduled rebuild can warn in time.
 _Avoid_: browser session token.
 
 **Spotify session**:

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ReactElement } from "react";
+import { localDateString, refreshTokenExpiry, refreshTokenLifetimeMonths } from "../lib/spotifyAuth";
 import { Modal } from "./Modal";
 
 interface AutomationTokenModalProps {
@@ -11,6 +12,8 @@ interface AutomationTokenModalProps {
 /** Shows a freshly created automation refresh token once, for copying into the config repo. */
 export function AutomationTokenModal({ token, onClose, onError }: AutomationTokenModalProps): ReactElement {
   const [copied, setCopied] = useState(false);
+  const [createdOn] = useState(() => localDateString());
+  const expiresOn = refreshTokenExpiry(createdOn)?.expiresOn;
 
   const copy = async () => {
     try {
@@ -50,6 +53,12 @@ export function AutomationTokenModal({ token, onClose, onError }: AutomationToke
         value={token}
         onFocus={(event) => event.target.select()}
       />
+      <p className="inline-note">
+        Spotify stops accepting this token {refreshTokenLifetimeMonths} months after it was created
+        {expiresOn ? `, around ${expiresOn}` : ""}. Also set the Actions variable{" "}
+        <code>AUTOMATION_TOKEN_CREATED</code> to <code>{createdOn}</code>, so the scheduled rebuild warns you two
+        weeks before.
+      </p>
     </Modal>
   );
 }

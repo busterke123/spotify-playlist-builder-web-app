@@ -83,7 +83,7 @@ The UI is built for phones first. Every dialog goes through `Modal`: a centred c
 - **Interfaces:** `src/lib/spotifyAuth.ts`.
 - **Key data:** `VITE_SPOTIFY_CLIENT_ID`, dynamic redirect URI from `window.location`, `spotify-playlist-builder.auth-state`, and `spotify-playlist-builder.spotify-session`.
 
-The app stores the PKCE verifier in `sessionStorage` during redirect and stores the mapped Spotify session in `localStorage`. Refresh uses the browser-held refresh token and the public Spotify client ID. If Spotify rejects refresh with `invalid_grant`, the app clears the stored session and requires a fresh PKCE login.
+The app stores the PKCE verifier in `sessionStorage` during redirect and stores the mapped Spotify session in `localStorage`. Refresh uses the browser-held refresh token and the public Spotify client ID. If Spotify rejects refresh with `invalid_grant`, the app clears the stored session and requires a fresh PKCE login. Spotify stops accepting a refresh token 6 months after the sign-in that created it, however often it is refreshed; `refreshTokenExpiry` works out that date for the automation token.
 
 ### Spotify API Client
 
@@ -91,7 +91,7 @@ The app stores the PKCE verifier in `sessionStorage` during redirect and stores 
 - **Interfaces:** `src/lib/spotifyApi.ts`.
 - **Key data:** Spotify access token, account playlists, current user ID, source playlist tracks, target playlist ID, and selected track URIs.
 
-The client lists current user playlists, creates private target playlists, reads source playlist tracks with pagination, and replaces target playlist tracks in 100-URI batches.
+The client lists current user playlists, creates private target playlists with `POST /me/playlists`, reads source playlist items with pagination, and replaces target playlist items in 100-URI batches, following Spotify's February 2026 Web API changes. Item counts come from `items.total`, falling back to `tracks.total` for apps that still get the older shape. Each listed playlist records whether the user owns or collaborates on it (`isOwnOrCollaborative`): Spotify only returns the items of those playlists, so the playlist picker offers only them as targets and marks followed ones, and the editor warns about followed sources, and the rebuild service explains a `403`/`404` on a source by its position, never its name. Failed requests throw `SpotifyRequestError` with the HTTP status. A `429` is retried with backoff unless its body has `"reason": "QUOTA_EXCEEDED"` or its `Retry-After` would mean waiting more than a minute; then it fails at once.
 
 ### Browser Storage
 
@@ -137,11 +137,11 @@ Configurations merge by id: each carries an `updatedAt` stamp set when it is sav
 
 - **Responsibility:** rebuild every active configuration on a schedule and report the outcome.
 - **Interfaces:** `src/lib/scheduledRebuild.ts` (environment-free logic and ntfy formatting), `automation/scheduled-rebuild.ts` (Node entry point), `.github/workflows/scheduled-rebuild.yml` (reusable workflow, `workflow_call` only, called from the private config repo).
-- **Key data:** config repo Actions secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_REFRESH_TOKEN`, `NTFY_TOPIC`, `SECRETS_WRITE_TOKEN`, optional `NTFY_ACCESS_TOKEN`; variables `CONFIG_PATH`, `NTFY_SERVER`; the commit hash the config repo pins.
+- **Key data:** config repo Actions secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_REFRESH_TOKEN`, `NTFY_TOPIC`, `SECRETS_WRITE_TOKEN`, optional `NTFY_ACCESS_TOKEN`; variables `AUTOMATION_TOKEN_CREATED`, `CONFIG_PATH`, `NTFY_SERVER`; the commit hash the config repo pins.
 
 The config repo's workflow is a schedule plus a call to this repo's reusable workflow at a pinned commit, so it runs in the config repo's context. A `resolve` job reads the called workflow's commit from the job OIDC token (`job_workflow_sha`), because no context exposes it. The script is built once per version: a `v*` tag runs `.github/workflows/release.yml`, whose `build` job (read-only, no secrets) tests and bundles it and whose `publish` job attests build provenance and creates the release. The `rebuild` job finds the release tag at the pinned commit with `git ls-remote`, downloads the bundle, verifies it with `gh attestation verify` (signer workflow `release.yml`, source digest = pinned commit), runs it, and reads/writes the config file with the config repo's `GITHUB_TOKEN` (`contents: write`).
 
-The job refreshes the automation token first (and hands a rotated refresh token back to the workflow, which saves it with `gh secret set`), reads the config file, runs `preparePreview` and `applyPreview` per active configuration, records history entries back into the config file, and posts a summary to ntfy. `setSessionValidator` in `spotifyApi.ts` swaps the browser token refresh for a storage-free one. The automation token comes from a separate PKCE login (`beginSpotifyLogin("automation")`) so the browser session and the job never invalidate each other's refresh token.
+Before the script runs, the job checks that `SECRETS_WRITE_TOKEN` can still reach the config repo's Actions secrets; if it is rejected the run stops before touching Spotify, because a refresh could issue a new token that could not be saved. The job then refreshes the automation token (and hands a rotated refresh token back to the workflow, which saves it with `gh secret set`), reads the config file, runs `preparePreview` and `applyPreview` per active configuration, records history entries back into the config file, and posts a summary to ntfy. From `AUTOMATION_TOKEN_CREATED` the summary adds a reminder in the last 14 days before Spotify stops accepting the automation token. A failure step alerts ntfy when the script could not report, when the secrets token was rejected, and when saving a rotated token failed, even after the script reported success. `setSessionValidator` in `spotifyApi.ts` swaps the browser token refresh for a storage-free one. The automation token comes from a separate PKCE login (`beginSpotifyLogin("automation")`) so the browser session and the job never invalidate each other's refresh token.
 
 ### Contract Tests
 
@@ -167,7 +167,8 @@ The fixture content must match the local Flask app fixture at `../spotify-playli
 - Required local development dependency: Node.js 24, matching `.github/workflows/deploy.yml`.
 - Runtime configuration: `VITE_SPOTIFY_CLIENT_ID` at build/dev time and exact Spotify redirect URI registration for the app URL.
 - Development commands are documented in `README.md` and `AGENTS.md`.
-- Production deploy runs through GitHub Pages on pushes to `main`: `npm ci`, `npm test`, `npm run build`, upload `dist`, deploy Pages.
+- Production deploy runs through GitHub Pages on pushes to `main`: `npm ci`, `npm test`, `npm run build`, upload `dist`, deploy Pages. The build job has read-only permissions; only the deploy job, which runs no npm code, can publish.
+- Pull requests run `.github/workflows/ci.yml` (`npm ci`, tests, app build, automation build) with a read-only token. Dependabot (`.github/dependabot.yml`) opens monthly PRs for npm packages and pinned actions.
 - `vite.config.ts` sets `base: "./"` so static assets work from a GitHub Pages project path.
 - Static app metadata in `index.html` and `public/site.webmanifest` declares the favicon and iPhone home screen icon set.
 
@@ -178,7 +179,7 @@ The fixture content must match the local Flask app fixture at `../spotify-playli
 - **Persistence:** `localStorage` can be cleared by browser settings or privacy features. Snapshot backups are the only portable copy mechanism.
 - **Concurrency:** the UI allows one active rebuild/preview operation at a time through `activeConfigurationID` state.
 - **Performance:** source playlist reads are paged at Spotify limits. Target playlist writes are batched in groups of 100 URIs.
-- **Failure handling:** token refresh runs before Spotify API requests when a session is close to expiry. `invalid_grant` clears the stored Spotify session and forces a fresh login. Other Spotify API errors surface response status and response text to the UI.
+- **Failure handling:** token refresh runs before Spotify API requests when a session is close to expiry. `invalid_grant` clears the stored Spotify session and forces a fresh login. A used-up Spotify quota (`429` with `QUOTA_EXCEEDED`) or a `Retry-After` over a minute fails without waiting. Other Spotify API errors surface response status and response text to the UI.
 
 ## References
 

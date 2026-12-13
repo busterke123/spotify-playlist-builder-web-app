@@ -58,6 +58,10 @@ export function ConfigurationEditor({
   );
   const [draft, setDraft] = useState<PlaylistConfigurationDraft>(initialDraft);
   const [validationIssues, setValidationIssues] = useState<string[]>([]);
+  // Known once the playlists have been loaded for the picker.
+  const followedPlaylistIDs = new Set(
+    playlistCache.filter((playlist) => !playlist.isOwnOrCollaborative).map((playlist) => playlist.id)
+  );
   const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
   const [isLoadingPlaylists, setIsLoadingPlaylists] = useState(false);
   const issuesRef = useRef<HTMLDivElement | null>(null);
@@ -285,7 +289,12 @@ export function ConfigurationEditor({
         ) : (
           <ul className="source-list">
             {draft.sourcePlaylists.map((sourcePlaylist) => (
-              <li className="source-row" key={sourcePlaylist.id}>
+              <li
+                className={
+                  followedPlaylistIDs.has(sourcePlaylist.playlistID) ? "source-row source-row--warning" : "source-row"
+                }
+                key={sourcePlaylist.id}
+              >
                 <span className="source-row__name">{sourcePlaylist.playlistName}</span>
                 {isPercentMode ? (
                   <span className="percent-input">
@@ -323,6 +332,12 @@ export function ConfigurationEditor({
                 >
                   <CloseIcon />
                 </button>
+                {followedPlaylistIDs.has(sourcePlaylist.playlistID) ? (
+                  <p className="inline-note inline-note--warning source-row__note">
+                    You only follow this playlist. Spotify may not return its tracks, and then rebuilds fail. Use a
+                    playlist you own or collaborate on, for example a copy of this one.
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

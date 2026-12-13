@@ -19,7 +19,7 @@ Default response style is caveman lite.
 - Keep Spotify OAuth on Authorization Code with PKCE. Do not add a Spotify client secret.
 - Never log, print, commit, or include real OAuth tokens, PKCE state, `.env` values, or browser storage exports in docs or examples.
 - Keep Spotify auth and token refresh in `src/lib/spotifyAuth.ts`.
-- Keep Spotify Web API calls in `src/lib/spotifyApi.ts`.
+- Keep Spotify Web API calls in `src/lib/spotifyApi.ts`, on the endpoints and fields of Spotify's February 2026 Web API changes (`/me/playlists`, `/playlists/{id}/items`, `items.total`).
 - Keep shared rebuild selection behavior in `src/lib/rebuildEngine.ts` and preserve contract alignment with the local Flask app.
 - Keep browser snapshot parsing, persistence, backup export, and backup import in `src/lib/storage.ts`.
 - Do not add DJ library import to this app without an explicit product decision. Rekordbox and Traktor parsing remain local Flask app responsibilities.
@@ -49,9 +49,11 @@ Default response style is caveman lite.
 - `tsconfig.automation.json`: type-check config for the Node entry point.
 - `.github/workflows/scheduled-rebuild.yml`: reusable scheduled rebuild workflow, called from the private config repo at a pinned commit.
 - `src/lib/__fixtures__/rebuildContractCases.json`: mirrored rebuild contract fixture shared with the local Flask app.
-- `src/lib/*.test.ts`, `src/*.test.tsx`: Vitest coverage for storage, sync, rebuild behavior, contract fixtures, and an App smoke test.
+- `src/lib/*.test.ts`, `src/*.test.tsx`, `src/components/*.test.tsx`: Vitest coverage for storage, sync, the Spotify API client, rebuild behavior, contract fixtures, the configuration editor, and an App smoke test.
 - `.github/workflows/release.yml`: builds, attests and publishes the scheduled rebuild bundle as a release; runs on rebuild-relevant pushes to main (next patch version), on `v*` tags, and by hand.
-- `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow.
+- `.github/workflows/deploy.yml`: GitHub Pages build and deploy workflow; only the deploy job may publish.
+- `.github/workflows/ci.yml`: tests and builds every pull request with a read-only token and no secrets.
+- `.github/dependabot.yml`: monthly grouped update PRs for npm packages and pinned actions.
 - `vite.config.ts`: Vite and Vitest configuration, including relative static asset base.
 - `package.json`: npm scripts and dependency manifest.
 - `README.md`: human setup, usage, development, deployment, and app-boundary notes.
