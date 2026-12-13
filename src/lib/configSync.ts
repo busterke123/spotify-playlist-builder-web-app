@@ -1,4 +1,4 @@
-import { createSnapshotBackup, defaultSnapshot, mergeRebuildHistory, parseSnapshotBackup } from "./storage";
+import { applyDeletions, createSnapshotBackup, defaultSnapshot, mergeRebuildHistory, parseSnapshotBackup } from "./storage";
 import type { ConfigurationStoreSnapshot } from "./types";
 
 /**
@@ -239,18 +239,25 @@ export function mergeConfigurations(
   return [...merged, ...other.filter((configuration) => !preferredIDs.has(configuration.id))];
 }
 
-/** Browser save: merges configurations by id (newest edit wins, local on a tie) and history by entry id. */
+/**
+ * Browser save: merges configurations by id (newest edit wins, local on a tie) and history
+ * by entry id. A configuration deleted on either side stays deleted.
+ */
 export function mergeLocalIntoRemote(
   local: ConfigurationStoreSnapshot,
   remote: ConfigurationStoreSnapshot
 ): ConfigurationStoreSnapshot {
-  return {
-    configurations: mergeConfigurations(local.configurations, remote.configurations),
-    rebuildHistoryByConfigurationID: mergeRebuildHistory(
-      local.rebuildHistoryByConfigurationID,
-      remote.rebuildHistoryByConfigurationID
-    )
-  };
+  return applyDeletions(
+    {
+      configurations: mergeConfigurations(local.configurations, remote.configurations),
+      rebuildHistoryByConfigurationID: mergeRebuildHistory(
+        local.rebuildHistoryByConfigurationID,
+        remote.rebuildHistoryByConfigurationID
+      ),
+      ...(local.deletedConfigurationIDs ? { deletedConfigurationIDs: local.deletedConfigurationIDs } : {})
+    },
+    remote.deletedConfigurationIDs
+  );
 }
 
 /**
@@ -261,13 +268,17 @@ export function replaceRemoteConfigurations(
   local: ConfigurationStoreSnapshot,
   remote: ConfigurationStoreSnapshot
 ): ConfigurationStoreSnapshot {
-  return {
-    configurations: local.configurations,
-    rebuildHistoryByConfigurationID: mergeRebuildHistory(
-      local.rebuildHistoryByConfigurationID,
-      remote.rebuildHistoryByConfigurationID
-    )
-  };
+  return applyDeletions(
+    {
+      configurations: local.configurations,
+      rebuildHistoryByConfigurationID: mergeRebuildHistory(
+        local.rebuildHistoryByConfigurationID,
+        remote.rebuildHistoryByConfigurationID
+      ),
+      ...(local.deletedConfigurationIDs ? { deletedConfigurationIDs: local.deletedConfigurationIDs } : {})
+    },
+    remote.deletedConfigurationIDs
+  );
 }
 
 /** Browser load: merges configurations by id (newest edit wins, GitHub on a tie) and history by entry id. */
@@ -307,6 +318,7 @@ export function snapshotsMatch(lhs: ConfigurationStoreSnapshot, rhs: Configurati
   const canonical = (snapshot: ConfigurationStoreSnapshot) =>
     JSON.stringify({
       configurations: snapshot.configurations,
+      deleted: Object.entries(snapshot.deletedConfigurationIDs ?? {}).sort(([lhs], [rhs]) => lhs.localeCompare(rhs)),
       history: Object.keys(snapshot.rebuildHistoryByConfigurationID)
         .sort()
         .map((key) => [key, snapshot.rebuildHistoryByConfigurationID[key]])

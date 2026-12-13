@@ -1,9 +1,50 @@
 import { useRef } from "react";
-import type { ChangeEvent, ReactElement } from "react";
+import type { ChangeEvent, ReactElement, ReactNode } from "react";
 import type { SpotifySession } from "../lib/types";
-import { formatDateTime } from "../lib/utils";
 import type { GitHubSync } from "../useGitHubSync";
-import { GitHubSyncPanel } from "./GitHubSyncPanel";
+import { GitHubSyncPanel, shortSyncStatus } from "./GitHubSyncPanel";
+import { Modal } from "./Modal";
+
+/** Plain-language summary of the granted Spotify scopes. */
+function describeAccess(scopeString: string): string {
+  const scopes = new Set(scopeString.split(/\s+/).filter(Boolean));
+  const canRead = scopes.has("playlist-read-private");
+  const canEdit = scopes.has("playlist-modify-private") || scopes.has("playlist-modify-public");
+  if (canRead && canEdit) {
+    return "Read and edit your playlists";
+  }
+  if (canEdit) {
+    return "Edit your playlists";
+  }
+  if (canRead) {
+    return "Read your playlists";
+  }
+  return "Playlist access";
+}
+
+interface SettingsSectionProps {
+  title: string;
+  state?: string;
+  isInitiallyOpen?: boolean;
+  isAlert?: boolean;
+  children: ReactNode;
+}
+
+function SettingsSection({ title, state, isInitiallyOpen = false, isAlert = false, children }: SettingsSectionProps): ReactElement {
+  return (
+    <details className="settings-section" open={isInitiallyOpen}>
+      <summary>
+        <span className="settings-section__title">{title}</span>
+        {state ? (
+          <span className={isAlert ? "settings-section__state settings-section__state--alert" : "settings-section__state"}>
+            {state}
+          </span>
+        ) : null}
+      </summary>
+      <div className="settings-section__body">{children}</div>
+    </details>
+  );
+}
 
 interface AccountModalProps {
   session: SpotifySession;
@@ -18,7 +59,7 @@ interface AccountModalProps {
   onError: (message: string | null) => void;
 }
 
-/** Spotify account, backup, GitHub sync and automation settings. */
+/** Settings: Spotify account, backup, GitHub sync and scheduled automation. */
 export function AccountModal({
   session,
   gitHubSync,
@@ -32,87 +73,76 @@ export function AccountModal({
   onError
 }: AccountModalProps): ReactElement {
   const backupImportInputRef = useRef<HTMLInputElement | null>(null);
+  const syncNeedsAttention = gitHubSync.status.type === "error" || gitHubSync.status.type === "unsaved";
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <section className="modal account-modal" onClick={(event) => event.stopPropagation()}>
-        <div className="panel__header">
-          <h2>Spotify account</h2>
-          <button className="button button--ghost" onClick={onClose}>
-            Close
+    <Modal
+      title="Settings"
+      className="account-modal"
+      onDismiss={onClose}
+      headerAction={
+        <button className="button button--ghost" onClick={onClose}>
+          Close
+        </button>
+      }
+    >
+      <SettingsSection title="Spotify" state="Connected" isInitiallyOpen>
+        <p className="inline-note">
+          Access: {describeAccess(session.scopeString)}. The connection renews itself while you use the app.
+        </p>
+        <div className="card-actions">
+          <button className="button button--secondary" onClick={onReconnectSpotify}>
+            Reconnect Spotify
+          </button>
+          <button className="button button--ghost" onClick={onSignOut}>
+            Sign out
           </button>
         </div>
-        <div className="account-modal__grid">
-          <section className="subpanel">
-            <div className="panel__header">
-              <h3>Spotify</h3>
-            </div>
-            <dl className="account-grid">
-              <div>
-                <dt>Connected</dt>
-                <dd>Yes</dd>
-              </div>
-              <div>
-                <dt>Expires</dt>
-                <dd>{formatDateTime(session.expiryDate)}</dd>
-              </div>
-              <div>
-                <dt>Scopes</dt>
-                <dd>{session.scopeString || "playlist-read/private + modify"}</dd>
-              </div>
-            </dl>
-            <div className="card-actions">
-              <button className="button button--secondary" onClick={onReconnectSpotify}>
-                Reconnect Spotify
-              </button>
-              <button className="button button--ghost" onClick={onSignOut}>
-                Sign out
-              </button>
-            </div>
-          </section>
-          <section className="subpanel backup-panel">
-            <div className="panel__header">
-              <h3>Backup</h3>
-            </div>
-            <p className="inline-note">
-              Save a JSON backup to Files and import it later if Safari clears this browser&apos;s data.
-            </p>
-            <div className="card-actions">
-              <button className="button button--secondary" onClick={onExportBackup}>
-                Export backup
-              </button>
-              <button
-                className="button button--ghost"
-                onClick={() => backupImportInputRef.current?.click()}
-              >
-                Import backup
-              </button>
-            </div>
-            <input
-              ref={backupImportInputRef}
-              type="file"
-              accept="application/json,.json"
-              className="visually-hidden"
-              onChange={(event) => void onImportBackup(event)}
-            />
-          </section>
-          <GitHubSyncPanel sync={gitHubSync} localConfigurationCount={localConfigurationCount} onError={onError} />
-          <section className="subpanel automation-panel">
-            <div className="panel__header">
-              <h3>Scheduled automation</h3>
-            </div>
-            <p className="inline-note">
-              Create a separate Spotify token for the scheduled rebuild in your config repo. It is shown once and never
-              stored in this browser, so it does not interfere with this session.
-            </p>
-            <div className="card-actions">
-              <button className="button button--secondary" onClick={onCreateAutomationToken}>
-                Create automation token
-              </button>
-            </div>
-          </section>
+      </SettingsSection>
+
+      <SettingsSection title="Backup">
+        <p className="inline-note">
+          Save a JSON backup to Files and import it later if Safari clears this browser&apos;s data.
+        </p>
+        <div className="card-actions">
+          <button className="button button--secondary" onClick={onExportBackup}>
+            Export backup
+          </button>
+          <button className="button button--ghost" onClick={() => backupImportInputRef.current?.click()}>
+            Import backup
+          </button>
         </div>
-      </section>
-    </div>
+        <input
+          ref={backupImportInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="visually-hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(event) => void onImportBackup(event)}
+        />
+      </SettingsSection>
+
+      <SettingsSection
+        title="GitHub sync"
+        state={shortSyncStatus(gitHubSync.status)}
+        isInitiallyOpen={syncNeedsAttention}
+        isAlert={syncNeedsAttention}
+      >
+        <GitHubSyncPanel sync={gitHubSync} localConfigurationCount={localConfigurationCount} onError={onError} />
+      </SettingsSection>
+
+      <SettingsSection title="Scheduled automation">
+        <p className="inline-note">
+          Create a separate Spotify token for the scheduled rebuild in your config repo. It is shown once and never
+          stored in this browser, so it does not interfere with this session.
+        </p>
+        <div className="card-actions">
+          <button className="button button--secondary" onClick={onCreateAutomationToken}>
+            Create automation token
+          </button>
+        </div>
+      </SettingsSection>
+    </Modal>
   );
 }

@@ -1,5 +1,14 @@
-import { describe, expect, test } from "vitest";
-import { createSnapshotBackup, parseSnapshotBackup, saveConfiguration, setArchiveState } from "./storage";
+import { afterEach, describe, expect, test } from "vitest";
+import {
+  createSnapshotBackup,
+  deleteConfiguration,
+  loadSnapshot,
+  parseSnapshotBackup,
+  persistSnapshot,
+  saveConfiguration,
+  setArchiveState,
+  unreadableSnapshotKey
+} from "./storage";
 import type { ConfigurationStoreSnapshot } from "./types";
 
 function makeSnapshot(): ConfigurationStoreSnapshot {
@@ -92,5 +101,36 @@ describe("configuration edit timestamps", () => {
   test("older files without updatedAt still load", () => {
     const parsed = parseSnapshotBackup(JSON.stringify({ configurations: [draft], rebuildHistoryByConfigurationID: {} }));
     expect(parsed.configurations[0].updatedAt).toBeUndefined();
+  });
+});
+
+describe("configuration deletion", () => {
+  test("removes the configuration and its history and records the deletion", () => {
+    const deleted = deleteConfiguration(makeSnapshot(), "config-1", "2026-12-12T10:00:00.000Z");
+
+    expect(deleted.configurations).toEqual([]);
+    expect(deleted.rebuildHistoryByConfigurationID).toEqual({});
+    expect(deleted.deletedConfigurationIDs).toEqual({ "config-1": "2026-12-12T10:00:00.000Z" });
+    expect(parseSnapshotBackup(createSnapshotBackup(deleted))).toEqual(deleted);
+  });
+});
+
+describe("browser snapshot loading", () => {
+  afterEach(() => window.localStorage.clear());
+
+  test("loads a stored snapshot", () => {
+    persistSnapshot(makeSnapshot());
+
+    expect(loadSnapshot()).toEqual({ snapshot: makeSnapshot(), wasUnreadable: false });
+  });
+
+  test("keeps unreadable data aside instead of losing it", () => {
+    window.localStorage.setItem("spotify-playlist-builder.snapshot.v1", '{"configurations":"bad"}');
+
+    const loaded = loadSnapshot();
+
+    expect(loaded.wasUnreadable).toBe(true);
+    expect(loaded.snapshot.configurations).toEqual([]);
+    expect(window.localStorage.getItem(unreadableSnapshotKey)).toBe('{"configurations":"bad"}');
   });
 });

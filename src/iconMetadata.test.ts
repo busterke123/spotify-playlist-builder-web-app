@@ -28,7 +28,9 @@ describe("static icon metadata", () => {
     expect(indexHTML).toContain('link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png"');
     expect(indexHTML).toContain('link rel="apple-touch-icon" href="/apple-touch-icon.png"');
     expect(indexHTML).toContain('link rel="manifest" href="/site.webmanifest"');
-    expect(indexHTML).toContain('meta name="theme-color" content="#0F766E"');
+    // The browser bar matches the page background, in the page and the installed app.
+    expect(indexHTML).toContain('meta name="theme-color" content="#faf8f3"');
+    expect(JSON.parse(manifestJSON).theme_color).toBe("#faf8f3");
   });
 
   test("ships a manifest and a 180x180 apple touch icon", () => {
